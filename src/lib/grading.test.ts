@@ -94,3 +94,22 @@ test('attendance, finance, index generation, and CSV serialization helpers behav
   assert.equal(csv.split('\n').length, 3);
   assert.ok(csv.includes('Ama Mensah'));
 });
+
+test('calcStudentSubject uses the most recent exam when a subject has more than one', () => {
+  const db = buildSeedDatabase();
+  const ama = db.students[0];
+  const firstExam = db.activities.find(
+    (act) => act.exam && act.subject === 'Physics' && act.programme === ama.programme
+  )!;
+  // A newer resit exam is stored at the front of the list, as the app does.
+  db.activities.unshift({
+    ...firstExam,
+    id: 'act-resit',
+    title: 'Physics Resit',
+    date: '2026-11-30',
+    total: 100,
+    scores: { [ama.id]: 90 },
+  });
+  const res = calcStudentSubject(db, ama, 'Physics');
+  assert.equal(res.examPct, 90);
+});

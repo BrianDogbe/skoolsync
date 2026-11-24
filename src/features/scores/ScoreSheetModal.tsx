@@ -74,6 +74,13 @@ export function ScoreSheetModal({ activity, onClose }: ScoreSheetModalProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+              {eligibleStudents.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-4 py-8 text-center text-sm text-zinc-600 dark:text-zinc-400">
+                    No students are enrolled in {activity.programme} for this academic period yet.
+                  </td>
+                </tr>
+              ) : null}
               {eligibleStudents.map((student) => {
                 const rawStr = drafts[student.id] ?? '';
                 const parsed = rawStr.trim() === '' ? null : Number(rawStr);

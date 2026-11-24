@@ -63,7 +63,8 @@ export function calcStudentSubject(
   const exams = matchingActs.filter((act) => act.exam);
   let examPct: number | null = null;
   if (exams.length > 0) {
-    const latestExam = exams[exams.length - 1];
+    // Activities are stored newest-first, so on equal dates the earlier entry is the newer one.
+    const latestExam = exams.reduce((latest, act) => (act.date > latest.date ? act : latest));
     const raw = latestExam.scores[student.id];
     if (typeof raw === 'number' && !Number.isNaN(raw) && latestExam.total > 0) {
       examPct = (raw / latestExam.total) * 100;

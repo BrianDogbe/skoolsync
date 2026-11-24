@@ -147,7 +147,7 @@ export function ReportsPage() {
         </aside>
 
         {/* Printable document preview */}
-        <section className="print-sheet rounded-xl border border-zinc-200 bg-white p-6 sm:p-8 lg:col-span-8 dark:border-zinc-800 dark:bg-zinc-900">
+        <section className="print-sheet rounded-xl border border-zinc-200 bg-white p-3 sm:p-8 lg:p-6 xl:p-8 lg:col-span-8 dark:border-zinc-800 dark:bg-zinc-900">
           {!student ? (
             <p className="text-sm text-zinc-500">Select a student to preview their document.</p>
           ) : (
@@ -209,40 +209,40 @@ export function ReportsPage() {
 
               {docType === 'report' ? (
                 <div className="overflow-x-auto rounded-lg border border-zinc-200 dark:border-zinc-800">
-                  <table className="w-full text-left text-sm">
+                  <table className="w-full text-left text-xs sm:text-sm">
                     <thead className="border-b border-zinc-200 bg-zinc-50 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400">
                       <tr>
-                        <th className="px-3.5 py-2.5 font-medium">Subject</th>
-                        <th className="px-3.5 py-2.5 text-right font-medium">
-                          CA ({db.settings.caSplit}%)
+                        <th className="px-1 py-2.5 sm:px-3.5 font-medium">Subject</th>
+                        <th className="px-1 py-2.5 sm:px-3.5 text-right font-medium">
+                          CA<span className="hidden sm:inline"> ({period?.caSplit ?? db.settings.caSplit}%)</span>
                         </th>
-                        <th className="px-3.5 py-2.5 text-right font-medium">
-                          Exam ({db.settings.examSplit}%)
+                        <th className="px-1 py-2.5 sm:px-3.5 text-right font-medium">
+                          Exam<span className="hidden sm:inline"> ({period?.examSplit ?? db.settings.examSplit}%)</span>
                         </th>
-                        <th className="px-3.5 py-2.5 text-right font-medium">Final</th>
-                        <th className="px-3.5 py-2.5 text-right font-medium">Grade</th>
-                        <th className="px-3.5 py-2.5 font-medium">Remark</th>
+                        <th className="px-1 py-2.5 sm:px-3.5 text-right font-medium">Final</th>
+                        <th className="px-1 py-2.5 sm:px-3.5 text-right font-medium">Grade</th>
+                        <th className="hidden px-1 py-2.5 sm:px-3.5 font-medium xl:table-cell print:table-cell">Remark</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
                       {subjectRows.map((row) => (
                         <tr key={row.subject}>
-                          <td className="px-3.5 py-2.5 font-medium text-zinc-950 dark:text-zinc-100">
+                          <td className="px-1 py-2.5 sm:px-3.5 font-medium text-zinc-950 dark:text-zinc-100">
                             {row.subject}
                           </td>
-                          <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-zinc-700 dark:text-zinc-300">
+                          <td className="px-1 py-2.5 sm:px-3.5 text-right font-mono tabular-nums text-zinc-700 dark:text-zinc-300">
                             {row.ca !== null ? `${row.ca.toFixed(1)}%` : '—'}
                           </td>
-                          <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-zinc-700 dark:text-zinc-300">
+                          <td className="px-1 py-2.5 sm:px-3.5 text-right font-mono tabular-nums text-zinc-700 dark:text-zinc-300">
                             {row.examPct !== null ? `${row.examPct.toFixed(1)}%` : '—'}
                           </td>
-                          <td className="px-3.5 py-2.5 text-right font-mono font-semibold tabular-nums text-zinc-950 dark:text-zinc-50">
+                          <td className="px-1 py-2.5 sm:px-3.5 text-right font-mono font-semibold tabular-nums text-zinc-950 dark:text-zinc-50">
                             {row.final !== null ? `${row.final.toFixed(1)}%` : '—'}
                           </td>
-                          <td className="px-3.5 py-2.5 text-right font-mono font-medium text-zinc-900 dark:text-zinc-100">
+                          <td className="px-1 py-2.5 sm:px-3.5 text-right font-mono font-medium text-zinc-900 dark:text-zinc-100">
                             {row.grade ? row.grade.code : '—'}
                           </td>
-                          <td className="px-3.5 py-2.5 text-zinc-700 dark:text-zinc-300">
+                          <td className="hidden xl:table-cell print:table-cell px-1 py-2.5 sm:px-3.5 text-zinc-700 dark:text-zinc-300">
                             {row.grade ? row.grade.remark : 'Pending exam'}
                           </td>
                         </tr>

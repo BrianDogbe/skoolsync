@@ -132,20 +132,20 @@ export function LeaguePage() {
             <table className="w-full text-left text-sm">
               <thead className="border-b border-zinc-200 bg-zinc-50 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400">
                 <tr>
-                  <th className="px-4 py-3 font-medium">Rank</th>
-                  <th className="px-4 py-3 font-medium">Student</th>
-                  <th className="px-4 py-3 font-medium">Programme</th>
-                  <th className="px-4 py-3 text-right font-medium">Score</th>
-                  <th className="px-4 py-3 text-right font-medium">Grade</th>
+                  <th className="px-3 py-3 sm:px-4 font-medium">Rank</th>
+                  <th className="px-3 py-3 sm:px-4 font-medium">Student</th>
+                  <th className="hidden px-3 py-3 sm:px-4 font-medium sm:table-cell">Programme</th>
+                  <th className="px-3 py-3 sm:px-4 text-right font-medium">Score</th>
+                  <th className="px-3 py-3 sm:px-4 text-right font-medium">Grade</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
                 {ranked.map((row) => (
                   <tr key={row.student.id}>
-                    <td className="px-4 py-3 font-mono font-semibold tabular-nums text-zinc-700 dark:text-zinc-300">
+                    <td className="px-3 py-3 sm:px-4 font-mono font-semibold tabular-nums text-zinc-700 dark:text-zinc-300">
                       #{row.rank}
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-3 py-3 sm:px-4">
                       <p className="font-medium text-zinc-950 dark:text-zinc-100">
                         {row.student.name}
                       </p>
@@ -153,14 +153,14 @@ export function LeaguePage() {
                         {row.student.index}
                       </p>
                     </td>
-                    <td className="px-4 py-3 text-zinc-700 dark:text-zinc-300">
+                    <td className="hidden px-3 py-3 sm:px-4 text-zinc-700 sm:table-cell dark:text-zinc-300">
                       {row.student.programme}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono font-medium tabular-nums text-zinc-950 dark:text-zinc-50">
+                    <td className="px-3 py-3 sm:px-4 text-right font-mono font-medium tabular-nums text-zinc-950 dark:text-zinc-50">
                       {row.score.toFixed(2)}%
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                      {row.grade.code} · {row.grade.remark}
+                    <td className="px-3 py-3 sm:px-4 text-right font-mono text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                      {row.grade.code}<span className="hidden sm:inline"> · {row.grade.remark}</span>
                     </td>
                   </tr>
                 ))}

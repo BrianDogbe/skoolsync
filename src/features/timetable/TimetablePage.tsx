@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
+import { ConfirmDialog } from '../../components/layout/ConfirmDialog';
 import { Modal } from '../../components/layout/Modal';
 import { useSchool } from '../../context/SchoolContext';
 import { formatMinutes12h } from '../../lib/finance';
-import type { TimetableCategory, WeekdayIndex } from '../../types/school';
+import type { TimetableCategory, TimetableSlot, WeekdayIndex } from '../../types/school';
 
 const DAYS: ReadonlyArray<{ index: WeekdayIndex; name: string }> = [
   { index: 0, name: 'Monday' },
@@ -20,10 +21,11 @@ function parseTimeToMinutes(value: string): number {
 }
 
 export function TimetablePage() {
-  const { db, addTimetableSlot, deleteTimetableSlot } = useSchool();
+  const { db, addTimetableSlot, deleteTimetableSlot, isAdmin } = useSchool();
   const [selectedDay, setSelectedDay] = useState<WeekdayIndex>(0);
   const [programmeFilter, setProgrammeFilter] = useState<string>('All');
   const [modalOpen, setModalOpen] = useState(false);
+  const [pendingSlotDelete, setPendingSlotDelete] = useState<TimetableSlot | null>(null);
 
   const [subject, setSubject] = useState('');
   const [programme, setProgramme] = useState(db.programmes[0]?.name ?? 'General Science');
@@ -99,14 +101,16 @@ export function TimetablePage() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setModalOpen(true)}
-          className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 whitespace-nowrap shrink-0 dark:bg-blue-600 dark:hover:bg-blue-500"
-        >
-          <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Add Class</span>
-        </button>
+        {isAdmin ? (
+          <button
+            type="button"
+            onClick={() => setModalOpen(true)}
+            className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 whitespace-nowrap shrink-0 dark:bg-blue-600 dark:hover:bg-blue-500"
+          >
+            <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Add Class</span>
+          </button>
+        ) : null}
       </div>
 
       {/* Day tabs + programme filter */}
@@ -187,14 +191,16 @@ export function TimetablePage() {
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => deleteTimetableSlot(slot.id)}
-                  aria-label={`Remove ${slot.subject} on ${DAYS[selectedDay].name}`}
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-red-700 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-red-400"
-                >
-                  <Trash2 className="h-4 w-4" aria-hidden="true" />
-                </button>
+                {isAdmin ? (
+                  <button
+                    type="button"
+                    onClick={() => setPendingSlotDelete(slot)}
+                    aria-label={`Remove ${slot.subject} on ${DAYS[selectedDay].name}`}
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-red-700 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-red-400"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -342,6 +348,21 @@ export function TimetablePage() {
           </div>
         </form>
       </Modal>
+      <ConfirmDialog
+        open={Boolean(pendingSlotDelete)}
+        title="Remove class?"
+        message={
+          pendingSlotDelete
+            ? `${pendingSlotDelete.subject} (${formatMinutes12h(pendingSlotDelete.startMinutes)} – ${formatMinutes12h(pendingSlotDelete.endMinutes)}, ${DAYS[pendingSlotDelete.day].name}) will be removed from the timetable and registration slips.`
+            : ''
+        }
+        confirmLabel="Remove class"
+        onCancel={() => setPendingSlotDelete(null)}
+        onConfirm={() => {
+          if (pendingSlotDelete) deleteTimetableSlot(pendingSlotDelete.id);
+          setPendingSlotDelete(null);
+        }}
+      />
     </div>
   );
 }

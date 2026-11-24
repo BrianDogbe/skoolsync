@@ -120,16 +120,53 @@ export function StudentsPage() {
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          {/* Phones: one tappable card per student */}
+          <ul className="divide-y divide-zinc-200 md:hidden dark:divide-zinc-800">
+            {filtered.map((student) => {
+              const avg = calcStudentOverall(db, student);
+              const att = calcStudentAttendanceRate(db.attendance, student.id);
+              return (
+                <li key={student.id}>
+                  <button
+                    type="button"
+                    onClick={() => setSelected(student)}
+                    aria-label={`View profile for ${student.name}`}
+                    className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-zinc-50 active:bg-zinc-100 dark:hover:bg-zinc-800/40 dark:active:bg-zinc-800"
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate font-medium text-zinc-950 dark:text-zinc-100">{student.name}</span>
+                      <span className="block truncate font-mono text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
+                        {student.index}
+                      </span>
+                      <span className="block truncate text-xs text-zinc-500 dark:text-zinc-400">
+                        {student.programme} · {student.status}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-right font-mono text-xs tabular-nums">
+                      <span className="block text-sm text-zinc-950 dark:text-zinc-100">
+                        {avg !== null ? `${avg.toFixed(1)}% · ${gradeScore(avg).code}` : <span className="text-zinc-400">Pending</span>}
+                      </span>
+                      <span className="block text-zinc-500 dark:text-zinc-400">
+                        Attendance {att.rate !== null ? `${att.rate.toFixed(0)}%` : '—'}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full text-left text-sm">
               <thead className="border-b border-zinc-200 bg-zinc-50 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400">
                 <tr>
-                  <th className="px-4 py-3 font-medium">Student</th>
-                  <th className="px-4 py-3 font-medium">Index</th>
-                  <th className="px-4 py-3 font-medium">Programme</th>
-                  <th className="px-4 py-3 text-right font-medium">Average</th>
-                  <th className="px-4 py-3 text-right font-medium">Attendance</th>
-                  <th className="px-4 py-3 text-right font-medium">Actions</th>
+                  <th className="px-3 py-3 font-medium">Student</th>
+                  <th className="px-3 py-3 font-medium">Index</th>
+                  <th className="px-3 py-3 font-medium">Programme</th>
+                  <th className="px-3 py-3 text-right font-medium">Average</th>
+                  <th className="px-3 py-3 text-right font-medium">Attendance</th>
+                  <th className="px-3 py-3 text-right font-medium">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
@@ -141,7 +178,7 @@ export function StudentsPage() {
                       key={student.id}
                       className="transition-colors duration-150 hover:bg-zinc-50 dark:hover:bg-zinc-800/40"
                     >
-                      <td className="px-4 py-3">
+                      <td className="px-3 py-3">
                         <p className="font-medium text-zinc-950 dark:text-zinc-100">
                           {student.name}
                         </p>
@@ -149,13 +186,13 @@ export function StudentsPage() {
                           {student.gender} · {student.location} · {student.status}
                         </p>
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs text-zinc-700 tabular-nums whitespace-nowrap dark:text-zinc-300">
+                      <td className="px-3 py-3 font-mono text-xs text-zinc-700 tabular-nums whitespace-nowrap dark:text-zinc-300">
                         {student.index}
                       </td>
-                      <td className="px-4 py-3 text-zinc-700 whitespace-nowrap dark:text-zinc-300">
+                      <td className="px-3 py-3 text-zinc-700 whitespace-nowrap dark:text-zinc-300">
                         {student.programme}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      <td className="px-3 py-3 text-right font-mono tabular-nums whitespace-nowrap">
                         {avg !== null ? (
                           <span className="text-zinc-950 dark:text-zinc-100">
                             {avg.toFixed(1)}% · {gradeScore(avg).code}
@@ -164,10 +201,10 @@ export function StudentsPage() {
                           <span className="text-zinc-400">Pending</span>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap text-zinc-700 dark:text-zinc-300">
+                      <td className="px-3 py-3 text-right font-mono tabular-nums whitespace-nowrap text-zinc-700 dark:text-zinc-300">
                         {att.rate !== null ? `${att.rate.toFixed(0)}%` : '—'}
                       </td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <td className="px-3 py-3 text-right whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => setSelected(student)}
@@ -183,6 +220,7 @@ export function StudentsPage() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
 
@@ -193,7 +231,8 @@ export function StudentsPage() {
       />
 
       <StudentDetailModal
-        student={selected}
+        key={selected?.id ?? 'none'}
+        student={selected ? (db.students.find((s) => s.id === selected.id) ?? null) : null}
         onClose={() => setSelected(null)}
         onEdit={(student) => {
           setEditing(student);

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   BarChart3,
   CalendarClock,
@@ -50,9 +50,19 @@ export function AppShell({ children, headerAction }: AppShellProps) {
   const currentItem = NAV_ITEMS.find((item) => item.id === activeNav) ?? NAV_ITEMS[0];
   const isDark = theme === 'dark';
 
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDrawerOpen(false);
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [drawerOpen]);
+
   const handleNavigate = (id: NavSection) => {
     setActiveNav(id);
     setDrawerOpen(false);
+    window.scrollTo({ top: 0 });
   };
 
   const renderNavList = () => (

@@ -1,8 +1,6 @@
 {
-  "name": "TypeScript Tailwind Starter",
-  "description": "Fast, lightweight React, TypeScript, and Tailwind CSS starter boilerplate.",
+  "name": "SkoolSync",
+  "description": "School management workspace for students, scores, attendance, reports, fees and timetables.",
   "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
+  "majorCapabilities": []
 }

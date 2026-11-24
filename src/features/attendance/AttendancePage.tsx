@@ -140,7 +140,58 @@ export function AttendancePage() {
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white lg:col-span-8 dark:border-zinc-800 dark:bg-zinc-900">
-          <div className="overflow-x-auto">
+          {/* Phones: one card per student with large status buttons */}
+          <ul className="divide-y divide-zinc-200 md:hidden dark:divide-zinc-800">
+            {visibleStudents.map((student) => {
+              const selected = drafts[student.id] ?? 'Present';
+              const overall = calcStudentAttendanceRate(db.attendance, student.id);
+              return (
+                <li key={student.id} className="space-y-2.5 px-4 py-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-zinc-950 dark:text-zinc-100">{student.name}</p>
+                      <p className="truncate font-mono text-xs text-zinc-500 tabular-nums dark:text-zinc-400">{student.index}</p>
+                    </div>
+                    <p className="shrink-0 text-right font-mono text-xs tabular-nums text-zinc-600 dark:text-zinc-400">
+                      Term {overall.rate !== null ? `${overall.rate.toFixed(0)}%` : '—'}
+                    </p>
+                  </div>
+                  <div
+                    role="group"
+                    aria-label={`Attendance status for ${student.name}`}
+                    className="grid grid-cols-4 gap-1 rounded-lg bg-zinc-100 p-1 dark:bg-zinc-800"
+                  >
+                    {STATUSES.map((st) => {
+                      const active = selected === st;
+                      const activeStyle =
+                        st === 'Present'
+                          ? 'bg-emerald-700 text-white'
+                          : st === 'Late'
+                            ? 'bg-amber-600 text-white'
+                            : st === 'Excused'
+                              ? 'bg-zinc-700 text-white'
+                              : 'bg-red-700 text-white';
+                      return (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => setDrafts((prev) => ({ ...prev, [student.id]: st }))}
+                          aria-pressed={active}
+                          className={`min-h-10 rounded-md px-1 text-xs font-medium transition-colors ${
+                            active ? activeStyle : 'text-zinc-600 dark:text-zinc-400'
+                          }`}
+                        >
+                          {st}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full text-left text-sm">
               <thead className="border-b border-zinc-200 bg-zinc-50 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400">
                 <tr>

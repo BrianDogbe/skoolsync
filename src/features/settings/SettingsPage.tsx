@@ -1,11 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSchool } from '../../context/SchoolContext';
 import { DataBackupCard } from './DataBackupCard';
 import { ProgrammesCard } from './ProgrammesCard';
+import { StaffCard } from './StaffCard';
+import { useAuth } from '../../context/AuthContext';
+import { PlatformPanel } from '../platform/PlatformPanel';
 
 export function SettingsPage() {
-  const { db, theme, setThemeMode, updateSchoolProfile, updateAcademicSettings } =
+  const { db, theme, setThemeMode, updateSchoolProfile, updateAcademicSettings, isAdmin, remote } =
     useSchool();
+  const { isPlatformAdmin } = useAuth();
 
   const [schoolName, setSchoolName] = useState(db.school.name);
   const [prefix, setPrefix] = useState(db.school.prefix);
@@ -19,6 +23,24 @@ export function SettingsPage() {
   const [passMark, setPassMark] = useState(String(db.settings.passMark));
   const [attWarn, setAttWarn] = useState(String(db.settings.attendanceWarning));
   const [academicError, setAcademicError] = useState<string | null>(null);
+
+  // Keep the forms in step with the stored data (e.g. after a backup import or reset).
+  useEffect(() => {
+    setSchoolName(db.school.name);
+    setPrefix(db.school.prefix);
+    setMotto(db.school.motto);
+    setPrincipal(db.school.principal);
+    setContact(db.school.contact);
+    setPhone(db.school.phone);
+  }, [db.school]);
+
+  useEffect(() => {
+    setCaSplit(String(db.settings.caSplit));
+    setExamSplit(String(db.settings.examSplit));
+    setPassMark(String(db.settings.passMark));
+    setAttWarn(String(db.settings.attendanceWarning));
+    setAcademicError(null);
+  }, [db.settings]);
 
   const handleSaveSchool = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -39,6 +61,11 @@ export function SettingsPage() {
     const exam = Number(examSplit);
     const pass = Number(passMark);
     const warn = Number(attWarn);
+    const blank = [caSplit, examSplit, passMark, attWarn].some((v) => v.trim() === '');
+    if (blank || ![ca, exam, pass, warn].every(Number.isFinite)) {
+      setAcademicError('Fill in every grading field with a number.');
+      return;
+    }
     if (ca + exam !== 100 || ca < 0 || exam < 0) {
       setAcademicError('CA and Exam weights must total exactly 100%.');
       return;
@@ -65,6 +92,11 @@ export function SettingsPage() {
         <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
           Configure school identity, grading weights, programmes, theme, and data backups.
         </p>
+        {!isAdmin ? (
+          <p className="mt-3 rounded-lg border border-zinc-200 bg-zinc-100 px-3 py-2 text-sm text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+            You can view these settings. Only admins can change them.
+          </p>
+        ) : null}
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -72,6 +104,7 @@ export function SettingsPage() {
           onSubmit={handleSaveSchool}
           className="space-y-4 rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900"
         >
+          <fieldset disabled={!isAdmin} className="min-w-0 space-y-4">
           <h2 className="font-display text-base font-semibold text-zinc-950 dark:text-zinc-50">
             School Profile
           </h2>
@@ -157,6 +190,7 @@ export function SettingsPage() {
           >
             Save profile
           </button>
+          </fieldset>
         </form>
 
         <div className="space-y-6">
@@ -164,6 +198,7 @@ export function SettingsPage() {
             onSubmit={handleSaveAcademic}
             className="space-y-4 rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900"
           >
+            <fieldset disabled={!isAdmin} className="min-w-0 space-y-4">
             <h2 className="font-display text-base font-semibold text-zinc-950 dark:text-zinc-50">
               Grading & Thresholds
             </h2>
@@ -238,6 +273,7 @@ export function SettingsPage() {
             >
               Update grading rules
             </button>
+            </fieldset>
           </form>
 
           <section className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
@@ -281,6 +317,12 @@ export function SettingsPage() {
         </div>
 
         <ProgrammesCard />
+        {remote && isAdmin ? <StaffCard /> : null}
+        {isPlatformAdmin ? (
+          <div className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
+            <PlatformPanel />
+          </div>
+        ) : null}
         <DataBackupCard />
       </div>
     </div>

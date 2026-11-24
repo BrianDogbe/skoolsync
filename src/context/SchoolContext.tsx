@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -24,7 +25,9 @@ import type {
 } from '../types/school';
 import { generateStudentIndex } from '../lib/grading';
 import { buildSeedDatabase } from '../lib/seed';
-import { loadDatabase, loadTheme, saveDatabase, saveTheme } from '../lib/storage';
+import { loadTheme, saveDatabase, saveTheme } from '../lib/storage';
+import { createRemoteApi, loadRemoteDatabase, type RemoteApi } from '../lib/remote';
+import { supabase } from '../lib/supabase';
 
 export interface ToastMessage {
   id: number;
@@ -32,19 +35,27 @@ export interface ToastMessage {
   tone: 'info' | 'success' | 'error';
 }
 
+type StudentInput = Omit<Student, 'id' | 'index'> & { id?: string; index?: string };
+
 interface SchoolContextValue {
   db: SchoolDatabase;
   theme: ThemeMode;
   activeNav: NavSection;
   toast: ToastMessage | null;
+  /** True when data is stored in Supabase and shared between staff. */
+  remote: boolean;
+  /** Admins can change fees, settings, timetable and delete records. */
+  isAdmin: boolean;
+  refreshing: boolean;
   setActiveNav: (nav: NavSection) => void;
   toggleTheme: () => void;
   setThemeMode: (mode: ThemeMode) => void;
   notify: (text: string, tone?: ToastMessage['tone']) => void;
   dismissToast: () => void;
-  upsertStudent: (input: Omit<Student, 'id' | 'index'> & { id?: string; index?: string }) => Student;
+  refresh: () => Promise<void>;
+  upsertStudent: (input: StudentInput) => void;
   deleteStudent: (id: string) => void;
-  addActivity: (input: Omit<Activity, 'id' | 'scores'>) => Activity;
+  addActivity: (input: Omit<Activity, 'id' | 'scores'>) => void;
   deleteActivity: (id: string) => void;
   saveActivityScores: (activityId: string, scores: Record<string, number>) => void;
   saveDailyAttendance: (date: string, updates: AttendanceRecord[]) => void;
@@ -59,19 +70,43 @@ interface SchoolContextValue {
   addPeriod: (period: Omit<AcademicPeriod, 'id'>) => void;
   replaceDatabase: (nextDb: SchoolDatabase) => void;
   resetDemoData: () => void;
+  /** Remove students, scores, attendance and payments; keep the school's setup. */
+  clearStudentRecords: () => void;
 }
 
 const SchoolContext = createContext<SchoolContextValue | null>(null);
 
-export function SchoolProvider({ children }: { children: ReactNode }) {
-  const [db, setDb] = useState<SchoolDatabase>(() => loadDatabase());
+const newId = (prefix: string) =>
+  `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+interface SchoolProviderProps {
+  initialDb: SchoolDatabase;
+  /** Save changes to Supabase (true) or to this browser's storage (false). */
+  remote: boolean;
+  /** The school whose data this is (shared mode only). */
+  schoolId?: string;
+  isAdmin: boolean;
+  children: ReactNode;
+}
+
+export function SchoolProvider({ initialDb, remote, schoolId, isAdmin, children }: SchoolProviderProps) {
+  const [db, setDb] = useState<SchoolDatabase>(initialDb);
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
   const [activeNav, setActiveNav] = useState<NavSection>('overview');
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const dbRef = useRef(db);
+
+  const api = useMemo<RemoteApi | null>(
+    () => (remote && supabase && schoolId ? createRemoteApi(supabase, schoolId) : null),
+    [remote, schoolId]
+  );
 
   useEffect(() => {
-    saveDatabase(db);
-  }, [db]);
+    dbRef.current = db;
+    // In shared (remote) mode the database is the source of truth; don't keep a local copy.
+    if (!remote) saveDatabase(db);
+  }, [db, remote]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -89,9 +124,12 @@ export function SchoolProvider({ children }: { children: ReactNode }) {
   const notify = useCallback((text: string, tone: ToastMessage['tone'] = 'success') => {
     const id = Date.now();
     setToast({ id, text, tone });
-    window.setTimeout(() => {
-      setToast((current) => (current?.id === id ? null : current));
-    }, 3200);
+    window.setTimeout(
+      () => {
+        setToast((current) => (current?.id === id ? null : current));
+      },
+      tone === 'error' ? 6000 : 3200
+    );
   }, []);
 
   const dismissToast = useCallback(() => setToast(null), []);
@@ -104,226 +142,284 @@ export function SchoolProvider({ children }: { children: ReactNode }) {
     setTheme(mode);
   }, []);
 
-  const upsertStudent = useCallback(
-    (input: Omit<Student, 'id' | 'index'> & { id?: string; index?: string }): Student => {
-      let saved: Student | null = null;
-      setDb((prev) => {
-        if (input.id) {
-          const existing = prev.students.find((s) => s.id === input.id);
-          const updated: Student = {
-            ...input,
-            id: input.id,
-            index: input.index || existing?.index || 'ACA-GEN-000',
-          };
-          saved = updated;
-          return {
-            ...prev,
-            students: prev.students.map((s) => (s.id === input.id ? updated : s)),
-          };
-        }
+  /** Apply a change on screen straight away. */
+  const commit = useCallback((next: SchoolDatabase) => {
+    dbRef.current = next;
+    setDb(next);
+  }, []);
 
-        const gen = generateStudentIndex(prev, input.programme, input.enrolled);
-        const created: Student = {
-          ...input,
-          id: `stu-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          index: gen.index,
-        };
-        saved = created;
-        return {
-          ...prev,
-          students: [created, ...prev.students],
-          counters: {
-            ...prev.counters,
-            [gen.counterKey]: gen.nextCount,
-          },
-        };
-      });
-      notify(input.id ? 'Student record updated.' : 'Student enrolled successfully.');
-      return saved!;
+  const refresh = useCallback(async () => {
+    if (!supabase || !remote || !schoolId) return;
+    setRefreshing(true);
+    try {
+      const latest = await loadRemoteDatabase(supabase, schoolId);
+      if (latest) commit(latest);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not load the latest data.', 'error');
+    } finally {
+      setRefreshing(false);
+    }
+  }, [remote, schoolId, commit, notify]);
+
+  /**
+   * Save a change. Locally it is already stored; in shared mode it is sent to
+   * Supabase, and if that fails the latest data is reloaded so the screen is accurate.
+   */
+  const persist = useCallback(
+    (task: ((api: RemoteApi) => Promise<void>) | null, successMessage: string, tone: ToastMessage['tone'] = 'success') => {
+      if (!api || !task) {
+        notify(successMessage, tone);
+        return;
+      }
+      task(api)
+        .then(() => notify(successMessage, tone))
+        .catch((err: unknown) => {
+          const message = err instanceof Error ? err.message : 'Save failed';
+          notify(`${message}. Your change was not saved; showing the latest data.`, 'error');
+          void refresh();
+        });
     },
-    [notify]
+    [api, notify, refresh]
+  );
+
+  const upsertStudent = useCallback(
+    (input: StudentInput) => {
+      const current = dbRef.current;
+      if (input.id) {
+        const existing = current.students.find((s) => s.id === input.id);
+        const saved: Student = {
+          ...input,
+          id: input.id,
+          index: input.index || existing?.index || `${current.school.prefix}-GEN-000`,
+        };
+        commit({
+          ...current,
+          students: current.students.map((s) => (s.id === saved.id ? saved : s)),
+        });
+        persist((a) => a.updateStudent(saved), 'Student record updated.');
+        return;
+      }
+
+      const gen = generateStudentIndex(current, input.programme, input.enrolled);
+      const id = newId('stu');
+
+      if (!api) {
+        const created: Student = { ...input, id, index: gen.index };
+        commit({
+          ...current,
+          students: [created, ...current.students],
+          counters: { ...current.counters, [gen.counterKey]: gen.nextCount },
+        });
+        notify('Student enrolled successfully.');
+        return;
+      }
+
+      // Shared mode: the database hands out the next index number so two staff
+      // enrolling at the same time never get the same one.
+      const run = async () => {
+        const count = await api.nextIndexNumber(gen.counterKey);
+        const prefix = gen.index.slice(0, gen.index.lastIndexOf('-'));
+        const created: Student = { ...input, id, index: `${prefix}-${String(count).padStart(3, '0')}` };
+        await api.insertStudent(created);
+        const latest = dbRef.current;
+        commit({
+          ...latest,
+          students: [created, ...latest.students],
+          counters: { ...latest.counters, [gen.counterKey]: count },
+        });
+      };
+      persist(() => run(), 'Student enrolled successfully.');
+    },
+    [api, commit, notify, persist]
   );
 
   const deleteStudent = useCallback(
     (id: string) => {
-      setDb((prev) => ({
-        ...prev,
-        students: prev.students.filter((s) => s.id !== id),
-        attendance: prev.attendance.filter((a) => a.studentId !== id),
-        payments: prev.payments.filter((p) => p.studentId !== id),
-      }));
-      notify('Student removed from registry.', 'info');
+      const current = dbRef.current;
+      commit({
+        ...current,
+        students: current.students.filter((s) => s.id !== id),
+        attendance: current.attendance.filter((a) => a.studentId !== id),
+        payments: current.payments.filter((p) => p.studentId !== id),
+        // Drop the student's marks so class averages only count current students.
+        activities: current.activities.map((act) => {
+          if (!(id in act.scores)) return act;
+          const { [id]: _removed, ...rest } = act.scores;
+          return { ...act, scores: rest };
+        }),
+      });
+      persist((a) => a.deleteStudent(id), 'Student removed from registry.', 'info');
     },
-    [notify]
+    [commit, persist]
   );
 
   const addActivity = useCallback(
-    (input: Omit<Activity, 'id' | 'scores'>): Activity => {
-      const created: Activity = {
-        ...input,
-        id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        scores: {},
-      };
-      setDb((prev) => ({
-        ...prev,
-        activities: [created, ...prev.activities],
-      }));
-      notify(`Created activity "${created.title}".`);
-      return created;
+    (input: Omit<Activity, 'id' | 'scores'>) => {
+      const created: Activity = { ...input, id: newId('act'), scores: {} };
+      const current = dbRef.current;
+      commit({ ...current, activities: [created, ...current.activities] });
+      persist((a) => a.insertActivity(created), `Created activity "${created.title}".`);
     },
-    [notify]
+    [commit, persist]
   );
 
   const deleteActivity = useCallback(
     (id: string) => {
-      setDb((prev) => ({
-        ...prev,
-        activities: prev.activities.filter((a) => a.id !== id),
-      }));
-      notify('Activity deleted.', 'info');
+      const current = dbRef.current;
+      commit({ ...current, activities: current.activities.filter((a) => a.id !== id) });
+      persist((a) => a.deleteActivity(id), 'Activity deleted.', 'info');
     },
-    [notify]
+    [commit, persist]
   );
 
   const saveActivityScores = useCallback(
     (activityId: string, scores: Record<string, number>) => {
-      setDb((prev) => ({
-        ...prev,
-        activities: prev.activities.map((act) =>
+      const current = dbRef.current;
+      commit({
+        ...current,
+        activities: current.activities.map((act) =>
           act.id === activityId ? { ...act, scores } : act
         ),
-      }));
-      notify('Scores saved and grades recalculated.');
+      });
+      persist((a) => a.saveScores(activityId, scores), 'Scores saved and grades recalculated.');
     },
-    [notify]
+    [commit, persist]
   );
 
   const saveDailyAttendance = useCallback(
     (date: string, updates: AttendanceRecord[]) => {
       const updatedIds = new Set(updates.map((u) => u.studentId));
-      setDb((prev) => ({
-        ...prev,
+      const current = dbRef.current;
+      commit({
+        ...current,
         attendance: [
-          ...prev.attendance.filter((r) => !(r.date === date && updatedIds.has(r.studentId))),
+          ...current.attendance.filter((r) => !(r.date === date && updatedIds.has(r.studentId))),
           ...updates,
         ],
-      }));
-      notify(`Attendance saved for ${date}.`);
+      });
+      persist((a) => a.saveAttendance(updates), `Attendance saved for ${date}.`);
     },
-    [notify]
+    [commit, persist]
   );
 
   const addFeeItem = useCallback(
     (input: Omit<FeeItem, 'id'>) => {
-      const created: FeeItem = {
-        ...input,
-        id: `fee-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      };
-      setDb((prev) => ({ ...prev, fees: [...prev.fees, created] }));
-      notify(`Added fee item "${created.label}".`);
+      const created: FeeItem = { ...input, id: newId('fee') };
+      const current = dbRef.current;
+      commit({ ...current, fees: [...current.fees, created] });
+      persist((a) => a.insertFee(created), `Added fee item "${created.label}".`);
     },
-    [notify]
+    [commit, persist]
   );
 
   const deleteFeeItem = useCallback(
     (id: string) => {
-      setDb((prev) => ({ ...prev, fees: prev.fees.filter((f) => f.id !== id) }));
-      notify('Fee item removed.', 'info');
+      const current = dbRef.current;
+      commit({ ...current, fees: current.fees.filter((f) => f.id !== id) });
+      persist((a) => a.deleteFee(id), 'Fee item removed.', 'info');
     },
-    [notify]
+    [commit, persist]
   );
 
   const recordPayment = useCallback(
     (input: Omit<PaymentRecord, 'id'>) => {
-      const created: PaymentRecord = {
-        ...input,
-        id: `pay-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      };
-      setDb((prev) => ({ ...prev, payments: [created, ...prev.payments] }));
-      notify('Fee payment recorded.');
+      const created: PaymentRecord = { ...input, id: newId('pay') };
+      const current = dbRef.current;
+      commit({ ...current, payments: [created, ...current.payments] });
+      persist((a) => a.insertPayment(created), 'Fee payment recorded.');
     },
-    [notify]
+    [commit, persist]
   );
 
   const addTimetableSlot = useCallback(
     (input: Omit<TimetableSlot, 'id'>) => {
-      const created: TimetableSlot = {
-        ...input,
-        id: `tt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      };
-      setDb((prev) => ({ ...prev, timetable: [...prev.timetable, created] }));
-      notify(`Scheduled "${created.subject}".`);
+      const created: TimetableSlot = { ...input, id: newId('tt') };
+      const current = dbRef.current;
+      commit({ ...current, timetable: [...current.timetable, created] });
+      persist((a) => a.insertSlot(created), `Scheduled "${created.subject}".`);
     },
-    [notify]
+    [commit, persist]
   );
 
   const deleteTimetableSlot = useCallback(
     (id: string) => {
-      setDb((prev) => ({
-        ...prev,
-        timetable: prev.timetable.filter((slot) => slot.id !== id),
-      }));
-      notify('Class removed from timetable.', 'info');
+      const current = dbRef.current;
+      commit({ ...current, timetable: current.timetable.filter((slot) => slot.id !== id) });
+      persist((a) => a.deleteSlot(id), 'Class removed from timetable.', 'info');
     },
-    [notify]
+    [commit, persist]
   );
 
   const updateSchoolProfile = useCallback(
     (profile: SchoolProfile) => {
-      setDb((prev) => ({ ...prev, school: profile }));
-      notify('School profile updated.');
+      commit({ ...dbRef.current, school: profile });
+      persist((a) => a.saveSchoolProfile(profile), 'School profile updated.');
     },
-    [notify]
+    [commit, persist]
   );
 
   const updateAcademicSettings = useCallback(
     (settings: AcademicSettings) => {
-      setDb((prev) => ({
-        ...prev,
-        settings,
-        periods: prev.periods.map((period) =>
-          period.assessmentMode === 'STANDARD'
-            ? { ...period, caSplit: settings.caSplit, examSplit: settings.examSplit }
-            : period
-        ),
-      }));
-      notify('Academic grading rules saved.');
+      const current = dbRef.current;
+      const periods = current.periods.map((period) =>
+        period.assessmentMode === 'STANDARD'
+          ? { ...period, caSplit: settings.caSplit, examSplit: settings.examSplit }
+          : period
+      );
+      commit({ ...current, settings, periods });
+      persist((a) => a.saveSettings(settings, periods), 'Academic grading rules saved.');
     },
-    [notify]
+    [commit, persist]
   );
 
   const addProgramme = useCallback(
     (programme: Programme) => {
-      setDb((prev) => ({ ...prev, programmes: [...prev.programmes, programme] }));
-      notify(`Added programme "${programme.name}".`);
+      const current = dbRef.current;
+      commit({ ...current, programmes: [...current.programmes, programme] });
+      persist((a) => a.insertProgramme(programme), `Added programme "${programme.name}".`);
     },
-    [notify]
+    [commit, persist]
   );
 
   const addPeriod = useCallback(
     (period: Omit<AcademicPeriod, 'id'>) => {
-      const created: AcademicPeriod = {
-        ...period,
-        id: `p-${Date.now()}`,
-      };
-      setDb((prev) => ({ ...prev, periods: [...prev.periods, created] }));
-      notify(`Created academic period "${created.name}".`);
+      const created: AcademicPeriod = { ...period, id: `p-${Date.now()}` };
+      const current = dbRef.current;
+      commit({ ...current, periods: [...current.periods, created] });
+      persist((a) => a.insertPeriod(created), `Created academic period "${created.name}".`);
     },
-    [notify]
+    [commit, persist]
   );
 
   const replaceDatabase = useCallback(
     (nextDb: SchoolDatabase) => {
-      setDb(nextDb);
-      notify('Workspace backup restored.');
+      commit(nextDb);
+      persist((a) => a.replaceAll(nextDb), 'Workspace backup restored.');
     },
-    [notify]
+    [commit, persist]
   );
 
   const resetDemoData = useCallback(() => {
-    setDb(buildSeedDatabase());
-    notify('Sample school data restored.', 'info');
-  }, [notify]);
+    const seed = buildSeedDatabase();
+    // In shared mode the sample goes into your own school, so keep its name.
+    if (remote) seed.school = { ...seed.school, name: dbRef.current.school.name };
+    commit(seed);
+    persist((a) => a.replaceAll(seed), 'Sample school data restored.', 'info');
+  }, [remote, commit, persist]);
+
+  const clearStudentRecords = useCallback(() => {
+    const current = dbRef.current;
+    const cleared: SchoolDatabase = {
+      ...current,
+      students: [],
+      activities: [],
+      attendance: [],
+      payments: [],
+      counters: {},
+    };
+    commit(cleared);
+    persist((a) => a.replaceAll(cleared), 'All student records cleared. School setup kept.', 'info');
+  }, [commit, persist]);
 
   const value = useMemo<SchoolContextValue>(
     () => ({
@@ -331,11 +427,15 @@ export function SchoolProvider({ children }: { children: ReactNode }) {
       theme,
       activeNav,
       toast,
+      remote,
+      isAdmin,
+      refreshing,
       setActiveNav,
       toggleTheme,
       setThemeMode,
       notify,
       dismissToast,
+      refresh,
       upsertStudent,
       deleteStudent,
       addActivity,
@@ -353,16 +453,21 @@ export function SchoolProvider({ children }: { children: ReactNode }) {
       addPeriod,
       replaceDatabase,
       resetDemoData,
+      clearStudentRecords,
     }),
     [
       db,
       theme,
       activeNav,
       toast,
+      remote,
+      isAdmin,
+      refreshing,
       toggleTheme,
       setThemeMode,
       notify,
       dismissToast,
+      refresh,
       upsertStudent,
       deleteStudent,
       addActivity,
@@ -380,6 +485,7 @@ export function SchoolProvider({ children }: { children: ReactNode }) {
       addPeriod,
       replaceDatabase,
       resetDemoData,
+      clearStudentRecords,
     ]
   );
 

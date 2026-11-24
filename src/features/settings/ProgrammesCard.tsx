@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useSchool } from '../../context/SchoolContext';
 
 export function ProgrammesCard() {
-  const { db, addProgramme } = useSchool();
+  const { db, addProgramme, isAdmin } = useSchool();
   const [progName, setProgName] = useState('');
   const [progCode, setProgCode] = useState('');
   const [progSubjects, setProgSubjects] = useState('');
@@ -44,6 +44,7 @@ export function ProgrammesCard() {
       onSubmit={handleAddProgramme}
       className="space-y-4 rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900"
     >
+      <fieldset disabled={!isAdmin} className="min-w-0 space-y-4">
       <h2 className="font-display text-base font-semibold text-zinc-950 dark:text-zinc-50">
         Academic Programmes
       </h2>
@@ -115,6 +116,7 @@ export function ProgrammesCard() {
       >
         Add programme
       </button>
+      </fieldset>
     </form>
   );
 }

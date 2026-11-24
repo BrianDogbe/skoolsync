@@ -13,7 +13,7 @@ interface StudentDetailModalProps {
 }
 
 export function StudentDetailModal({ student, onClose, onEdit }: StudentDetailModalProps) {
-  const { db, deleteStudent } = useSchool();
+  const { db, deleteStudent, isAdmin } = useSchool();
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   if (!student) return null;
@@ -115,10 +115,24 @@ export function StudentDetailModal({ student, onClose, onEdit }: StudentDetailMo
               {student.guardian} · {student.guardphone || 'Not provided'}
             </dd>
           </div>
+          <div>
+            <dt className="text-xs text-zinc-500 dark:text-zinc-400">Email</dt>
+            <dd className="mt-0.5 break-all text-zinc-900 dark:text-zinc-100">
+              {student.email || 'Not provided'}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-zinc-500 dark:text-zinc-400">Born · Enrolled</dt>
+            <dd className="mt-0.5 font-mono tabular-nums text-zinc-900 dark:text-zinc-100">
+              {student.dob || '—'} · {student.enrolled || '—'}
+            </dd>
+          </div>
         </dl>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200 pt-4 dark:border-zinc-800">
-          {confirmDelete ? (
+          {!isAdmin ? (
+            <span />
+          ) : confirmDelete ? (
             <div className="flex items-center gap-2">
               <span className="text-xs font-medium text-red-700 dark:text-red-400">
                 Remove this student?

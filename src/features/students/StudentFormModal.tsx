@@ -70,6 +70,14 @@ export function StudentFormModal({ open, editing, onClose }: StudentFormModalPro
       setError('Enter the student full name before saving.');
       return;
     }
+    if (!enrolled) {
+      setError('Choose an enrolment date.');
+      return;
+    }
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setError('Enter a valid email address, or leave it blank.');
+      return;
+    }
 
     const selectedProg = db.programmes.find((p) => p.name === programme);
     const subjects = editing
@@ -246,6 +254,51 @@ export function StudentFormModal({ open, editing, onClose }: StudentFormModalPro
               placeholder="024 000 0000"
               className={inputClass}
             />
+          </div>
+
+          <div>
+            <label htmlFor="sf-email" className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              Student email
+            </label>
+            <input
+              id="sf-email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="name@school.edu.gh"
+              className={inputClass}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="sf-dob" className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              Date of birth
+            </label>
+            <input
+              id="sf-dob"
+              type="date"
+              value={dob}
+              onChange={(e) => setDob(e.target.value)}
+              className={inputClass}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="sf-enrolled" className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              Enrolment date
+            </label>
+            <input
+              id="sf-enrolled"
+              type="date"
+              value={enrolled}
+              onChange={(e) => setEnrolled(e.target.value)}
+              className={inputClass}
+            />
+            {!editing ? (
+              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                Used in the index number (year and month).
+              </p>
+            ) : null}
           </div>
 
           <div>

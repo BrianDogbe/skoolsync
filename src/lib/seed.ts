@@ -269,3 +269,29 @@ export function buildSeedDatabase(): SchoolDatabase {
     },
   };
 }
+
+/**
+ * A new, empty school: the sample's programmes, terms, assessment categories and
+ * fee structure, but no students, scores, attendance, payments or timetable.
+ */
+export function buildBlankDatabase(schoolName = 'My School'): SchoolDatabase {
+  const sample = buildSeedDatabase();
+  return {
+    ...sample,
+    school: {
+      ...sample.school,
+      name: schoolName,
+      prefix: 'SCH',
+      motto: '',
+      principal: '',
+      contact: '',
+      phone: '',
+    },
+    students: [],
+    activities: [],
+    attendance: [],
+    payments: [],
+    timetable: [],
+    counters: {},
+  };
+}

@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
+import { ConfirmDialog } from '../../components/layout/ConfirmDialog';
 import { Modal } from '../../components/layout/Modal';
 import { useSchool } from '../../context/SchoolContext';
 import { formatMoney, summarizeSchoolFinances } from '../../lib/finance';
-import type { PaymentRecord, StudentFeeAccount } from '../../types/school';
+import type { FeeItem, PaymentRecord, StudentFeeAccount } from '../../types/school';
 
 export function FinancePage() {
-  const { db, addFeeItem, deleteFeeItem, recordPayment } = useSchool();
+  const { db, addFeeItem, deleteFeeItem, recordPayment, isAdmin } = useSchool();
   const [statusFilter, setStatusFilter] = useState<'All' | 'Cleared' | 'Partial' | 'Owing'>('All');
   const [payingFor, setPayingFor] = useState<StudentFeeAccount | null>(null);
   const [payAmount, setPayAmount] = useState('');
@@ -15,6 +16,7 @@ export function FinancePage() {
   const [payError, setPayError] = useState<string | null>(null);
 
   const [feeModalOpen, setFeeModalOpen] = useState(false);
+  const [pendingFeeDelete, setPendingFeeDelete] = useState<FeeItem | null>(null);
   const [feeLabel, setFeeLabel] = useState('');
   const [feeAmount, setFeeAmount] = useState('');
   const [feeProg, setFeeProg] = useState<string>('ALL');
@@ -34,7 +36,8 @@ export function FinancePage() {
     setPayingFor(account);
     setPayAmount(account.balance > 0 ? String(account.balance) : '');
     setPayMethod('Mobile Money');
-    setPayRef(`RCP-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}`);
+    const datePart = new Date().toISOString().slice(2, 10).replace(/-/g, '');
+    setPayRef(`RCP-${datePart}-${Date.now().toString(36).slice(-5).toUpperCase()}`);
     setPayError(null);
   };
 
@@ -95,14 +98,16 @@ export function FinancePage() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setFeeModalOpen(true)}
-          className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 whitespace-nowrap shrink-0 dark:bg-blue-600 dark:hover:bg-blue-500"
-        >
-          <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Add Fee Item</span>
-        </button>
+        {isAdmin ? (
+          <button
+            type="button"
+            onClick={() => setFeeModalOpen(true)}
+            className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 whitespace-nowrap shrink-0 dark:bg-blue-600 dark:hover:bg-blue-500"
+          >
+            <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Add Fee Item</span>
+          </button>
+        ) : null}
       </div>
 
       {/* Summary metrics */}
@@ -158,7 +163,54 @@ export function FinancePage() {
           </div>
 
           <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
-            <div className="overflow-x-auto">
+            {/* Phones: one card per student account */}
+            <ul className="divide-y divide-zinc-200 xl:hidden dark:divide-zinc-800">
+              {visibleAccounts.map((acc) => {
+                const statusColor =
+                  acc.status === 'Cleared'
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : acc.status === 'Partial'
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : 'text-red-700 dark:text-red-400';
+                return (
+                  <li key={acc.student.id} className="space-y-3 px-4 py-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-zinc-950 dark:text-zinc-100">{acc.student.name}</p>
+                        <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">{acc.student.programme}</p>
+                      </div>
+                      <p className={`shrink-0 text-xs font-medium ${statusColor}`}>{acc.status}</p>
+                    </div>
+                    <dl className="grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
+                      <div>
+                        <dt className="font-sans text-zinc-500 dark:text-zinc-400">Billed</dt>
+                        <dd className="text-zinc-700 dark:text-zinc-300">{formatMoney(acc.totalBilled, db.school.currency)}</dd>
+                      </div>
+                      <div>
+                        <dt className="font-sans text-zinc-500 dark:text-zinc-400">Paid</dt>
+                        <dd className="text-zinc-700 dark:text-zinc-300">{formatMoney(acc.totalPaid, db.school.currency)}</dd>
+                      </div>
+                      <div>
+                        <dt className="font-sans text-zinc-500 dark:text-zinc-400">Balance</dt>
+                        <dd className="font-medium text-zinc-950 dark:text-zinc-100">{formatMoney(acc.balance, db.school.currency)}</dd>
+                      </div>
+                    </dl>
+                    {isAdmin ? (
+                      <button
+                        type="button"
+                        onClick={() => openPaymentModal(acc)}
+                        aria-label={`Record payment for ${acc.student.name}`}
+                        className="min-h-11 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                      >
+                        Record payment
+                      </button>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+
+            <div className="hidden overflow-x-auto xl:block">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-zinc-200 bg-zinc-50 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400">
                   <tr>
@@ -198,14 +250,16 @@ export function FinancePage() {
                           {acc.status}
                         </td>
                         <td className="px-4 py-3 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => openPaymentModal(acc)}
-                            aria-label={`Record payment for ${acc.student.name}`}
-                            className="min-h-9 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-800"
-                          >
-                            Record payment
-                          </button>
+                          {isAdmin ? (
+                            <button
+                              type="button"
+                              onClick={() => openPaymentModal(acc)}
+                              aria-label={`Record payment for ${acc.student.name}`}
+                              className="min-h-9 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                            >
+                              Record payment
+                            </button>
+                          ) : null}
                         </td>
                       </tr>
                     );
@@ -240,14 +294,16 @@ export function FinancePage() {
                   <span className="font-mono text-xs font-medium tabular-nums text-zinc-900 dark:text-zinc-100">
                     {formatMoney(fee.amount, db.school.currency)}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => deleteFeeItem(fee.id)}
-                    aria-label={`Remove fee item ${fee.label}`}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-red-700 dark:hover:bg-zinc-800 dark:hover:text-red-400"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
+                  {isAdmin ? (
+                    <button
+                      type="button"
+                      onClick={() => setPendingFeeDelete(fee)}
+                      aria-label={`Remove fee item ${fee.label}`}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-red-700 dark:hover:bg-zinc-800 dark:hover:text-red-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  ) : null}
                 </div>
               </li>
             ))}
@@ -338,6 +394,22 @@ export function FinancePage() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(pendingFeeDelete)}
+        title="Remove fee item?"
+        message={
+          pendingFeeDelete
+            ? `"${pendingFeeDelete.label}" will be removed from every affected student's bill. Recorded payments are kept.`
+            : ''
+        }
+        confirmLabel="Remove fee item"
+        onCancel={() => setPendingFeeDelete(null)}
+        onConfirm={() => {
+          if (pendingFeeDelete) deleteFeeItem(pendingFeeDelete.id);
+          setPendingFeeDelete(null);
+        }}
+      />
 
       {/* Add Fee Item Modal */}
       <Modal

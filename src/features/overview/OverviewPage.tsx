@@ -188,7 +188,7 @@ export function OverviewPage() {
               <button
                 type="button"
                 onClick={() => setActiveNav('scores')}
-                className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0 dark:text-blue-400"
+                className="-my-2 inline-flex min-h-11 items-center gap-1 px-1 text-xs font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0 dark:text-blue-400"
               >
                 <span>Open scorebook</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -287,7 +287,7 @@ export function OverviewPage() {
             <button
               type="button"
               onClick={() => setActiveNav('league')}
-              className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0 dark:text-blue-400"
+              className="-my-2 inline-flex min-h-11 items-center gap-1 px-1 text-xs font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0 dark:text-blue-400"
             >
               <span>Full league</span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />

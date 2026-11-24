@@ -2,16 +2,18 @@ import { useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import type { Activity } from '../../types/school';
+import { ConfirmDialog } from '../../components/layout/ConfirmDialog';
 import { ActivityFormModal } from './ActivityFormModal';
 import { ScoreSheetModal } from './ScoreSheetModal';
 
 export function ScoresPage() {
-  const { db, deleteActivity } = useSchool();
+  const { db, deleteActivity, isAdmin } = useSchool();
   const [programme, setProgramme] = useState('All');
   const [subject, setSubject] = useState('All');
   const [category, setCategory] = useState('All');
   const [createOpen, setCreateOpen] = useState(false);
   const [activeSheet, setActiveSheet] = useState<Activity | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<Activity | null>(null);
 
   const allSubjects = useMemo(() => {
     const set = new Set<string>();
@@ -131,7 +133,62 @@ export function ScoresPage() {
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          {/* Phones: one card per assessment */}
+          <ul className="divide-y divide-zinc-200 md:hidden dark:divide-zinc-800">
+            {filtered.map((act) => {
+              const vals = Object.values(act.scores);
+              const avgPct =
+                vals.length > 0 && act.total > 0
+                  ? (vals.reduce((a, b) => a + b, 0) / vals.length / act.total) * 100
+                  : null;
+              return (
+                <li key={act.id} className="space-y-3 px-4 py-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-zinc-950 dark:text-zinc-100">{act.title}</p>
+                      <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
+                        {act.subject} · {act.programme}
+                      </p>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                        {act.exam ? 'Final Exam' : act.type} · {act.date}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right font-mono text-xs tabular-nums text-zinc-600 dark:text-zinc-400">
+                      <p className="text-sm text-zinc-950 dark:text-zinc-100">
+                        {avgPct !== null ? `${avgPct.toFixed(1)}%` : '—'}
+                      </p>
+                      <p>
+                        {vals.length} scored · /{act.total}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveSheet(act)}
+                      aria-label={`Enter scores for ${act.title} (${act.subject})`}
+                      className="min-h-11 flex-1 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                    >
+                      Enter scores
+                    </button>
+                    {isAdmin ? (
+                      <button
+                        type="button"
+                        onClick={() => setPendingDelete(act)}
+                        aria-label={`Delete activity ${act.title} (${act.subject})`}
+                        className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-zinc-300 text-zinc-500 hover:bg-zinc-100 hover:text-red-700 dark:border-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-red-400"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full text-left text-sm">
               <thead className="border-b border-zinc-200 bg-zinc-50 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400">
                 <tr>
@@ -189,14 +246,16 @@ export function ScoresPage() {
                           >
                             Enter scores
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => deleteActivity(act.id)}
-                            aria-label={`Delete activity ${act.title} (${act.subject})`}
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-red-700 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-red-400"
-                          >
-                            <Trash2 className="h-4 w-4" aria-hidden="true" />
-                          </button>
+                          {isAdmin ? (
+                            <button
+                              type="button"
+                              onClick={() => setPendingDelete(act)}
+                              aria-label={`Delete activity ${act.title} (${act.subject})`}
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-red-700 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-red-400"
+                            >
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                          ) : null}
                         </div>
                       </td>
                     </tr>
@@ -205,11 +264,27 @@ export function ScoresPage() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
 
       <ActivityFormModal open={createOpen} onClose={() => setCreateOpen(false)} />
       <ScoreSheetModal activity={activeSheet} onClose={() => setActiveSheet(null)} />
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title="Delete activity?"
+        message={
+          pendingDelete
+            ? `"${pendingDelete.title}" (${pendingDelete.subject}) and its ${Object.keys(pendingDelete.scores).length} recorded scores will be removed. Grades that use it will be recalculated.`
+            : ''
+        }
+        confirmLabel="Delete activity"
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (pendingDelete) deleteActivity(pendingDelete.id);
+          setPendingDelete(null);
+        }}
+      />
     </div>
   );
 }
