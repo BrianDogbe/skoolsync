@@ -2,5 +2,7 @@
   "name": "TypeScript Tailwind Starter",
   "description": "Fast, lightweight React, TypeScript, and Tailwind CSS starter boilerplate.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }
