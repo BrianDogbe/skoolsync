@@ -11,7 +11,8 @@ interface SchoolRow {
   joinCode: string;
   createdAt: string;
   staff: number;
-  admins: string[];
+  pending: number;
+  admins: string;
 }
 
 const STATUS_STYLES: Record<SchoolStatus, string> = {
@@ -37,30 +38,24 @@ export function PlatformPanel() {
   const load = useCallback(async () => {
     if (!supabase) return;
     setError(null);
-    const [schoolsRes, staffRes] = await Promise.all([
-      supabase.from('schools').select('id, name, status, join_code, created_at').order('created_at', { ascending: false }),
-      supabase.from('profiles').select('school_id, role, email, full_name').not('school_id', 'is', null),
-    ]);
-    if (schoolsRes.error || staffRes.error) {
-      setError((schoolsRes.error ?? staffRes.error)!.message);
+    // One database function returns every school with its staff numbers, so no one's
+    // personal details are sent to the browser and the counts are always complete.
+    const { data, error: loadError } = await supabase.rpc('platform_overview');
+    if (loadError) {
+      setError(loadError.message);
       return;
     }
-    const staff = staffRes.data ?? [];
     setSchools(
-      (schoolsRes.data ?? []).map((r) => {
-        const members = staff.filter((p) => p.school_id === r.id);
-        return {
-          id: String(r.id),
-          name: String(r.name),
-          status: r.status as SchoolStatus,
-          joinCode: String(r.join_code),
-          createdAt: String(r.created_at).slice(0, 10),
-          staff: members.filter((p) => p.role !== 'pending').length,
-          admins: members
-            .filter((p) => p.role === 'admin')
-            .map((p) => String(p.full_name || p.email)),
-        };
-      })
+      ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+        id: String(r.id),
+        name: String(r.name),
+        status: r.status as SchoolStatus,
+        joinCode: String(r.join_code ?? ''),
+        createdAt: String(r.created_at).slice(0, 10),
+        staff: Number(r.staff_count ?? 0),
+        pending: Number(r.pending_count ?? 0),
+        admins: String(r.admin_names ?? ''),
+      }))
     );
   }, []);
 
@@ -71,9 +66,14 @@ export function PlatformPanel() {
   const setStatus = async (school: SchoolRow, status: SchoolStatus) => {
     if (!supabase) return;
     setBusyId(school.id);
-    const { error: updateError } = await supabase.from('schools').update({ status }).eq('id', school.id);
+    const { data, error: updateError } = await supabase
+      .from('schools')
+      .update({ status })
+      .eq('id', school.id)
+      .select('id');
     setBusyId(null);
     if (updateError) setError(updateError.message);
+    else if (!data || data.length === 0) setError(`${school.name} was not changed. The list has been reloaded.`);
     await load();
   };
 
@@ -137,8 +137,9 @@ export function PlatformPanel() {
                   </span>
                 </p>
                 <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                  Registered {school.createdAt} · {school.staff} staff · Admin: {school.admins.join(', ') || '—'} ·{' '}
-                  <span className="font-mono">{school.joinCode}</span>
+                  Registered {school.createdAt} · {school.staff} staff
+                  {school.pending > 0 ? ` (+${school.pending} waiting)` : ''} · Admin: {school.admins || '—'} ·{' '}
+                  <span className="whitespace-nowrap font-mono">{school.joinCode}</span>
                 </p>
               </div>
               <div className="flex gap-2">
@@ -186,6 +187,7 @@ export function PlatformPanel() {
             : ''
         }
         confirmLabel="Delete school permanently"
+        requireTypedText={confirmDelete?.name}
         onCancel={() => setConfirmDelete(null)}
         onConfirm={() => {
           if (confirmDelete) void deleteSchool(confirmDelete);

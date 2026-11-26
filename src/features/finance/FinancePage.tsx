@@ -5,6 +5,7 @@ import { Modal } from '../../components/layout/Modal';
 import { useSchool } from '../../context/SchoolContext';
 import { formatMoney, summarizeSchoolFinances } from '../../lib/finance';
 import type { FeeItem, PaymentRecord, StudentFeeAccount } from '../../types/school';
+import { randomUuid } from '../../lib/ids';
 
 export function FinancePage() {
   const { db, addFeeItem, deleteFeeItem, recordPayment, isAdmin } = useSchool();
@@ -37,7 +38,7 @@ export function FinancePage() {
     setPayAmount(account.balance > 0 ? String(account.balance) : '');
     setPayMethod('Mobile Money');
     const datePart = new Date().toISOString().slice(2, 10).replace(/-/g, '');
-    setPayRef(`RCP-${datePart}-${Date.now().toString(36).slice(-5).toUpperCase()}`);
+    setPayRef(`RCP-${datePart}-${randomUuid().slice(0, 6).toUpperCase()}`);
     setPayError(null);
   };
 

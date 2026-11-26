@@ -10,7 +10,7 @@ const inputClass =
 const primaryButton =
   'inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500';
 const secondaryButton =
-  'inline-flex min-h-10 items-center justify-center rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-800';
+  'inline-flex min-h-10 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-800';
 
 /** Centered card used by every screen shown before the workspace opens. */
 function Card({ title, subtitle, children }: { title: string; subtitle?: string; children?: ReactNode }) {
@@ -58,10 +58,18 @@ export function LoadingScreen({ message = 'Loading SkoolSync…' }: { message?: 
   );
 }
 
-export function ErrorScreen({ message, onRetry }: { message: string; onRetry: () => void }) {
+export function ErrorScreen({
+  message,
+  onRetry,
+  title = "Couldn't load school data",
+}: {
+  message: string;
+  onRetry: () => void;
+  title?: string;
+}) {
   const { signOut } = useAuth();
   return (
-    <Card title="Couldn't load school data" subtitle={message}>
+    <Card title={title} subtitle={message}>
       <div className="flex gap-3">
         <button type="button" onClick={onRetry} className={primaryButton}>
           Try again
@@ -267,8 +275,8 @@ export function OnboardingScreen({ platformPanel }: { platformPanel?: ReactNode 
     setError(null);
     if (choice === 'join') {
       const clean = code.trim().toUpperCase();
-      if (!/^[A-Z0-9]{3}-[A-Z0-9]{4}$/.test(clean)) {
-        setError('Enter the join code exactly as your school admin gave it, e.g. ACA-7K2P.');
+      if (!/^[A-Z0-9]{3}-[A-Z0-9]{4,6}$/.test(clean)) {
+        setError('Enter the join code exactly as your school admin gave it, e.g. ACA-7K2PQ9.');
         return;
       }
       setBusy(true);
@@ -322,8 +330,8 @@ export function OnboardingScreen({ platformPanel }: { platformPanel?: ReactNode 
               autoCapitalize="characters"
               value={code}
               onChange={(e) => setCode(e.target.value.toUpperCase())}
-              placeholder="ACA-7K2P"
-              maxLength={8}
+              placeholder="ACA-7K2PQ9"
+              maxLength={10}
               className={`${inputClass} font-mono tracking-widest`}
             />
             <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">

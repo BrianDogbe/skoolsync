@@ -27,7 +27,7 @@ Built with React 19, TypeScript, Vite and Tailwind CSS.
 
 ## Getting started
 
-You need [Node.js](https://nodejs.org) 20 or newer.
+You need [Node.js](https://nodejs.org) 22.12 or newer (required by Vite 8 and the Supabase library). Check with `node -v`.
 
 ```bash
 npm install
@@ -46,7 +46,7 @@ The first time it opens, SkoolSync loads a sample school (Acacia Senior High, 24
 | `npm run build` | Build the production site into `dist/`. |
 | `npm run preview` | Serve the production build locally. |
 | `npm run lint` | Type-check the project. |
-| `npm test` | Run the grading, attendance and finance tests. |
+| `npm test` | Run the grading, attendance and finance tests. (Database permission tests: `supabase/tests/permissions.sql`, run in Supabase.) |
 
 ## Where data is stored
 
@@ -69,7 +69,7 @@ SkoolSync is a platform that many schools share. Each school's data is completel
 How people get in:
 
 1. **Registering a school:** create an account, choose **Register a new school**. You become its admin. The school stays under review until a platform owner approves it.
-2. **Joining a school:** create an account, choose **Join my school** and enter the join code (e.g. `ACA-7K2P`). The school's admin finds it under **Settings → Staff Accounts** and approves you there.
+2. **Joining a school:** create an account, choose **Join my school** and enter the join code (e.g. `ACA-7K2PQ9`). The school's admin finds it under **Settings → Staff Accounts** and approves you there.
 
 Each account belongs to one school.
 
@@ -77,7 +77,7 @@ Each account belongs to one school.
 
 1. Create a free project at [supabase.com](https://supabase.com).
 2. In the dashboard, open **SQL Editor → New query**, paste the contents of [`supabase/schema.sql`](supabase/schema.sql) and click **Run**.
-3. Under **Authentication → Sign In / Providers → Email**, turn **Confirm email** off (new staff are approved by their school admin instead).
+3. Under **Authentication → Sign In / Providers → Email**, decide on **Confirm email** (see *Before launch* below). While testing it can be off, because Supabase's built-in email sender only sends a few emails per hour.
 4. Copy `.env.example` to `.env.local` and fill in `VITE_SUPABASE_URL` and `VITE_SUPABASE_KEY` from **Project Settings → API Keys**. Use the publishable key, **never** the secret / service_role key.
 5. Restart `npm run dev` and create your own account.
 6. Make yourself the platform owner: in the SQL Editor run (with your email)
@@ -89,7 +89,28 @@ Each account belongs to one school.
 
 7. Sign in again. Schools you register are approved automatically; other schools appear under **Settings → SkoolSync Schools** (or on the welcome screen) for you to approve.
 
+8. Optional but recommended: check the permission rules. Paste [`supabase/tests/permissions.sql`](supabase/tests/permissions.sql) into a new SQL Editor query and click **Run**. It creates throwaway users and schools, checks what each role can and cannot do, and removes everything again. A correct setup shows **"PASS: all 42 permission checks passed (test data removed)"** (shown as an error message, because the script ends that way to undo its changes). Re-run it after any change to `schema.sql`.
+
+Re-running `schema.sql` later is safe: it never deletes school data, and it adds any safety checks an older setup is missing.
+
 To move data from local mode, export a JSON backup in the old setup first, then import it on your school's setup screen.
+
+### Before launch
+
+- **Turn email confirmation on.** With **Confirm email** off, anyone can sign up with any email address without proving it is theirs, so someone could ask to join a school using a real teacher's address, and the school admin would see that unverified address when approving. Before real schools use SkoolSync, connect an email service (Authentication → Emails → SMTP, e.g. Resend or Brevo), then switch **Confirm email** on. The sign-in screens already handle confirmation.
+- **Turn on bot protection** (Authentication → Attack Protection → CAPTCHA) and review the rate limits, so one person can't create large numbers of accounts.
+- **Set the Site URL** (Authentication → URL Configuration) to the live address of the site.
+
+### Data safety rules
+
+- A student who has fee payment records cannot be deleted (payments are financial records); change their status to Graduated or Suspended instead.
+- **Clear all student records** removes students, scores, attendance and payments but keeps the school's profile, programmes, terms, fees and timetable.
+- Marks are saved per change, so two teachers entering marks for the same assessment at the same time keep each other's work.
+- Dates must be in `YYYY-MM-DD` format; the database refuses anything else.
+- A school's join code is visible only to its admins. After 10 wrong join codes in an hour, an account must wait before trying again. Admins can change only a staff member's role, not their name or email.
+- Grading rules and each standard term's CA/exam split are saved together in one step.
+- Permission checks are evaluated once per query (not per row), so large tables such as attendance stay fast.
+- Platform-owner actions (approving, suspending, deleting schools) are recorded in the `platform_events` table.
 
 ## Project layout
 
@@ -105,4 +126,5 @@ src/
   components/layout/      App shell, modal, confirmation dialog, notifications
   types/school.ts         Data types
 supabase/schema.sql       Multi-school database: tables, permissions and helper functions
+supabase/tests/           Permission tests to run in the Supabase SQL Editor
 ```

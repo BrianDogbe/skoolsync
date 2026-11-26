@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -17,7 +18,6 @@ export interface SchoolSummary {
   id: string;
   name: string;
   status: SchoolStatus;
-  joinCode: string;
 }
 
 export interface StaffProfile {
@@ -38,6 +38,8 @@ interface AuthContextValue {
   profile: StaffProfile | null;
   /** True while the signed-in user's staff record is being looked up. */
   profileLoading: boolean;
+  /** Set when the staff record could not be loaded (e.g. no connection). */
+  profileError: string | null;
   /** Admin of their own (active) school. */
   isAdmin: boolean;
   /** Runs SkoolSync itself: approves and suspends schools. */
@@ -66,7 +68,6 @@ export function toProfile(row: Record<string, unknown>): StaffProfile {
           id: String(school.id),
           name: String(school.name ?? ''),
           status: (school.status as SchoolStatus) ?? 'pending',
-          joinCode: String(school.join_code ?? ''),
         }
       : null,
   };
@@ -77,17 +78,29 @@ export function cleanDbMessage(message: string): string {
   return message.replace(/^.*?ERROR:\s*/i, '').trim();
 }
 
-function friendlyAuthError(message: string): string {
-  const m = message.toLowerCase();
-  if (m.includes('invalid login')) return 'Email or password is incorrect.';
-  if (m.includes('email not confirmed')) {
-    return 'This account has not been confirmed. Ask your admin to confirm it in Supabase (Authentication → Users).';
+/**
+ * Turn a Supabase sign-in error into plain words. Uses the stable error code where Supabase
+ * provides one, and the message text only as a fallback for older error responses.
+ */
+function friendlyAuthError(error: { message: string; code?: string }): string {
+  const code = error.code ?? '';
+  const m = error.message.toLowerCase();
+  if (code === 'invalid_credentials' || m.includes('invalid login')) {
+    return 'Email or password is incorrect.';
   }
-  if (m.includes('already registered')) return 'An account with this email already exists. Sign in instead.';
-  if (m.includes('rate limit') || m.includes('too many')) {
+  if (code === 'email_not_confirmed' || m.includes('email not confirmed')) {
+    return "Your email address hasn't been confirmed yet. Check your inbox for the confirmation link, or contact SkoolSync support.";
+  }
+  if (code === 'user_already_exists' || code === 'email_exists' || m.includes('already registered')) {
+    return 'An account with this email already exists. Sign in instead.';
+  }
+  if (code === 'weak_password') {
+    return 'That password is too weak. Use at least 8 characters, mixing letters and numbers.';
+  }
+  if (code.startsWith('over_') || m.includes('rate limit') || m.includes('too many')) {
     return 'Too many attempts recently. Please wait a few minutes and try again.';
   }
-  return message;
+  return error.message;
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -97,24 +110,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(Boolean(supabase));
   // Which user the current `profile` was looked up for (undefined = not looked up yet).
   const [profileFor, setProfileFor] = useState<string | null | undefined>(undefined);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  // Each lookup gets a number; only the newest one may update the screen, so a slow
+  // older response can never overwrite a newer one.
+  const lookupSeq = useRef(0);
+  // Who is signed in right now, to tell a new sign-in apart from a repeated event.
+  const currentUserId = useRef<string | undefined>(undefined);
 
   const fetchProfile = useCallback(async (userId: string | undefined) => {
+    const seq = ++lookupSeq.current;
     if (!supabase || !userId) {
       setProfile(null);
       setIsPlatformAdmin(false);
+      setProfileError(null);
       setProfileFor(null);
       return;
     }
-    const [{ data }, platform] = await Promise.all([
-      supabase
-        .from('profiles')
-        .select('*, school:schools(id, name, status, join_code)')
-        .eq('id', userId)
-        .maybeSingle(),
-      supabase.rpc('is_platform_admin'),
-    ]);
-    setProfile(data ? toProfile(data) : null);
-    setIsPlatformAdmin(platform.data === true);
+    let lastError = '';
+    // A brief network problem shouldn't look like a missing account, so retry a few times.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) await new Promise((resolve) => window.setTimeout(resolve, 800 * attempt));
+      if (seq !== lookupSeq.current) return;
+      const [profileRes, platformRes] = await Promise.all([
+        supabase
+          .from('profiles')
+          .select('*, school:schools(id, name, status)')
+          .eq('id', userId)
+          .maybeSingle(),
+        supabase.rpc('is_platform_admin'),
+      ]);
+      if (seq !== lookupSeq.current) return;
+      if (!profileRes.error && !platformRes.error) {
+        setProfile(profileRes.data ? toProfile(profileRes.data) : null);
+        setIsPlatformAdmin(platformRes.data === true);
+        setProfileError(null);
+        setProfileFor(userId);
+        return;
+      }
+      lastError = (profileRes.error ?? platformRes.error)!.message;
+    }
+    setProfileError(`Couldn't load your account: ${lastError}`);
     setProfileFor(userId);
   }, []);
 
@@ -125,14 +160,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     supabase.auth.getSession().then(async ({ data }) => {
       if (!active) return;
       setSession(data.session);
+      currentUserId.current = data.session?.user.id;
       await fetchProfile(data.session?.user.id);
       if (active) setLoading(false);
     });
 
-    const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       setSession(nextSession);
-      // Token refreshes don't change who is signed in; skip the extra lookups.
-      if (event === 'TOKEN_REFRESHED') return;
+      // Supabase repeats events for the same person (token refreshes, a tab regaining focus,
+      // session recovery). Only look the account up again when a different person is signed in,
+      // so open forms are never interrupted by a needless reload.
+      const nextUserId = nextSession?.user.id;
+      if (nextUserId === currentUserId.current) return;
+      currentUserId.current = nextUserId;
       // Defer the profile query so it never runs inside the auth callback itself.
       window.setTimeout(() => {
         void fetchProfile(nextSession?.user.id);
@@ -148,7 +188,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signIn = useCallback(async (email: string, password: string) => {
     if (!supabase) return null;
     const { error } = await supabase.auth.signInWithPassword({ email, password });
-    return error ? friendlyAuthError(error.message) : null;
+    return error ? friendlyAuthError(error) : null;
   }, []);
 
   const signUp = useCallback(async (email: string, password: string, fullName: string) => {
@@ -158,7 +198,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       password,
       options: { data: { full_name: fullName } },
     });
-    if (error) return { error: friendlyAuthError(error.message), needsConfirmation: false };
+    if (error) return { error: friendlyAuthError(error), needsConfirmation: false };
     return { error: null, needsConfirmation: !data.session };
   }, []);
 
@@ -178,8 +218,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const joinSchool = useCallback(
     async (code: string) => {
       if (!supabase) return null;
-      const { error } = await supabase.rpc('join_school', { p_code: code });
+      const { data, error } = await supabase.rpc('join_school', { p_code: code });
       if (error) return cleanDbMessage(error.message);
+      // No school matched: the database records the wrong guess and returns nothing.
+      if (!data) return 'No active school has that join code. Check it with your school admin.';
       await fetchProfile(userId);
       return null;
     },
@@ -210,6 +252,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       session,
       profile,
       profileLoading: Boolean(session) && profileFor !== session?.user.id,
+      profileError,
       isAdmin: supabase ? profile?.role === 'admin' && profile.school?.status === 'active' : true,
       isPlatformAdmin,
       signIn,
@@ -225,6 +268,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       session,
       profile,
       profileFor,
+      profileError,
       isPlatformAdmin,
       signIn,
       signUp,

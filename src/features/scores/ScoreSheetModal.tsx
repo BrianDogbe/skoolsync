@@ -38,8 +38,13 @@ export function ScoreSheetModal({ activity, onClose }: ScoreSheetModalProps) {
 
   const handleSave = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const nextScores: Record<string, number> = {};
+    // Start from the saved marks, so students not listed on this sheet (e.g. someone who has
+    // since moved programme) keep theirs. Then apply what was entered for the listed students:
+    // a number sets the mark, a blank box clears it.
+    const current = db.activities.find((act) => act.id === activity.id)?.scores ?? activity.scores;
+    const nextScores: Record<string, number> = { ...current };
     for (const student of eligibleStudents) {
+      delete nextScores[student.id];
       const raw = drafts[student.id]?.trim();
       if (!raw) continue;
       const num = Number(raw);

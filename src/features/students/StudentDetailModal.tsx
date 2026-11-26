@@ -132,10 +132,15 @@ export function StudentDetailModal({ student, onClose, onEdit }: StudentDetailMo
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200 pt-4 dark:border-zinc-800">
           {!isAdmin ? (
             <span />
+          ) : db.payments.some((p) => p.studentId === student.id) ? (
+            <p className="max-w-xs text-xs text-zinc-600 dark:text-zinc-400">
+              This student has fee payment records, which must be kept, so they can't be removed. Edit the
+              record and change their status to Graduated or Suspended instead.
+            </p>
           ) : confirmDelete ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-medium text-red-700 dark:text-red-400">
-                Remove this student?
+                Remove this student and their scores and attendance?
               </span>
               <button
                 type="button"

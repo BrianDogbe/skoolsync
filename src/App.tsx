@@ -119,12 +119,18 @@ function RemoteWorkspace({ schoolId, isAdmin }: { schoolId: string; isAdmin: boo
 }
 
 function Root() {
-  const { mode, loading, session, profile, profileLoading, isAdmin, isPlatformAdmin } = useAuth();
+  const { mode, loading, session, profile, profileLoading, profileError, reloadProfile, isAdmin, isPlatformAdmin } =
+    useAuth();
 
   if (mode === 'local') return <LocalWorkspace />;
   if (loading) return <LoadingScreen />;
   if (!session) return <SignInScreen />;
   if (profileLoading) return <LoadingScreen message="Checking your account…" />;
+  if (profileError) {
+    return (
+      <ErrorScreen title="Couldn't check your account" message={profileError} onRetry={() => void reloadProfile()} />
+    );
+  }
   if (!profile) return <MissingProfileScreen />;
   if (!profile.schoolId || !profile.school) {
     return <OnboardingScreen platformPanel={isPlatformAdmin ? <PlatformPanel /> : undefined} />;

@@ -24,6 +24,7 @@ import type {
   TimetableSlot,
 } from '../types/school';
 import { generateStudentIndex } from '../lib/grading';
+import { newId } from '../lib/ids';
 import { buildSeedDatabase } from '../lib/seed';
 import { loadTheme, saveDatabase, saveTheme } from '../lib/storage';
 import { createRemoteApi, loadRemoteDatabase, type RemoteApi } from '../lib/remote';
@@ -76,8 +77,6 @@ interface SchoolContextValue {
 
 const SchoolContext = createContext<SchoolContextValue | null>(null);
 
-const newId = (prefix: string) =>
-  `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
 interface SchoolProviderProps {
   initialDb: SchoolDatabase;
@@ -236,6 +235,14 @@ export function SchoolProvider({ initialDb, remote, schoolId, isAdmin, children 
   const deleteStudent = useCallback(
     (id: string) => {
       const current = dbRef.current;
+      // Fee payments are financial records and must be kept, so such students can't be deleted.
+      if (current.payments.some((p) => p.studentId === id)) {
+        notify(
+          'This student has fee payment records, which must be kept. Change their status to Graduated or Suspended instead.',
+          'error'
+        );
+        return;
+      }
       commit({
         ...current,
         students: current.students.filter((s) => s.id !== id),
@@ -250,7 +257,7 @@ export function SchoolProvider({ initialDb, remote, schoolId, isAdmin, children 
       });
       persist((a) => a.deleteStudent(id), 'Student removed from registry.', 'info');
     },
-    [commit, persist]
+    [commit, notify, persist]
   );
 
   const addActivity = useCallback(
@@ -275,15 +282,39 @@ export function SchoolProvider({ initialDb, remote, schoolId, isAdmin, children 
   const saveActivityScores = useCallback(
     (activityId: string, scores: Record<string, number>) => {
       const current = dbRef.current;
+      const previous = current.activities.find((act) => act.id === activityId)?.scores ?? {};
+      // Work out exactly what this person changed, so only that is sent and saved.
+      const changes: Record<string, number> = {};
+      for (const [studentId, value] of Object.entries(scores)) {
+        if (previous[studentId] !== value) changes[studentId] = value;
+      }
+      const removed = Object.keys(previous).filter((studentId) => !(studentId in scores));
+
       commit({
         ...current,
         activities: current.activities.map((act) =>
           act.id === activityId ? { ...act, scores } : act
         ),
       });
-      persist((a) => a.saveScores(activityId, scores), 'Scores saved and grades recalculated.');
+
+      if (Object.keys(changes).length === 0 && removed.length === 0) {
+        notify('No marks changed.', 'info');
+        return;
+      }
+      persist(async (a) => {
+        // The database merges the changes in and returns the full, current marks,
+        // including any entered by someone else in the meantime.
+        const merged = await a.saveScores(activityId, changes, removed);
+        const latest = dbRef.current;
+        commit({
+          ...latest,
+          activities: latest.activities.map((act) =>
+            act.id === activityId ? { ...act, scores: merged } : act
+          ),
+        });
+      }, 'Scores saved and grades recalculated.');
     },
-    [commit, persist]
+    [commit, notify, persist]
   );
 
   const saveDailyAttendance = useCallback(
@@ -367,7 +398,7 @@ export function SchoolProvider({ initialDb, remote, schoolId, isAdmin, children 
           : period
       );
       commit({ ...current, settings, periods });
-      persist((a) => a.saveSettings(settings, periods), 'Academic grading rules saved.');
+      persist((a) => a.saveSettings(settings), 'Academic grading rules saved.');
     },
     [commit, persist]
   );
@@ -383,7 +414,7 @@ export function SchoolProvider({ initialDb, remote, schoolId, isAdmin, children 
 
   const addPeriod = useCallback(
     (period: Omit<AcademicPeriod, 'id'>) => {
-      const created: AcademicPeriod = { ...period, id: `p-${Date.now()}` };
+      const created: AcademicPeriod = { ...period, id: newId('p') };
       const current = dbRef.current;
       commit({ ...current, periods: [...current.periods, created] });
       persist((a) => a.insertPeriod(created), `Created academic period "${created.name}".`);
@@ -418,8 +449,17 @@ export function SchoolProvider({ initialDb, remote, schoolId, isAdmin, children 
       counters: {},
     };
     commit(cleared);
-    persist((a) => a.replaceAll(cleared), 'All student records cleared. School setup kept.', 'info');
-  }, [commit, persist]);
+    // In shared mode only the student records are deleted, directly in the database,
+    // so any newer changes to fees, the timetable or settings are kept. Then reload.
+    persist(
+      async (a) => {
+        await a.clearStudentRecords();
+        await refresh();
+      },
+      'All student records cleared. School setup kept.',
+      'info'
+    );
+  }, [commit, persist, refresh]);
 
   const value = useMemo<SchoolContextValue>(
     () => ({

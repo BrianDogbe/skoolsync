@@ -1,24 +1,16 @@
 -- SkoolSync database schema for Supabase (multi-school).
 -- Run this in the Supabase dashboard: SQL Editor -> New query -> paste -> Run.
--- It is safe to re-run: it only creates what is missing and replaces functions/policies.
---
--- Upgrading from the first, single-school version? Running this script removes the old
--- single-school tables (they only held sample/test data). Staff accounts are kept.
+-- It is safe to re-run: it only creates what is missing, adds missing safety checks,
+-- and replaces functions and policies. It never deletes school data.
 
 -------------------------------------------------------------------------------
--- 0. Remove the version-1 single-school tables, if present
+-- 0. Refuse to run on a project that still has the old single-school tables
 -------------------------------------------------------------------------------
 
 do $$
 begin
   if to_regclass('public.school') is not null then
-    drop table if exists public.attendance, public.payments, public.activities, public.students,
-      public.fees, public.timetable, public.programmes, public.periods, public.activity_types,
-      public.index_counters, public.school, public.profiles cascade;
-    drop function if exists public.replace_workspace(jsonb);
-    drop function if exists public.delete_student(text);
-    drop function if exists public.next_student_index(text);
-    drop function if exists public.keep_one_admin() cascade;
+    raise exception 'This project still has tables from the first, single-school version of SkoolSync (public.school). They must be removed by hand before this script can run; this script never deletes data on its own.';
   end if;
 end;
 $$;
@@ -177,13 +169,15 @@ create trigger profiles_guard
 create or replace function public.guard_school_change()
 returns trigger
 language plpgsql
+security definer
 set search_path = public
 as $$
 begin
-  if new.status is distinct from old.status
-     and auth.uid() is not null
-     and not public.is_platform_admin() then
-    raise exception 'Only SkoolSync platform owners can change a school''s status.';
+  if new.status is distinct from old.status then
+    if auth.uid() is not null and not public.is_platform_admin() then
+      raise exception 'Only SkoolSync platform owners can change a school''s status.';
+    end if;
+    perform public.log_platform_event('status: ' || old.status || ' -> ' || new.status, new.id, new.name);
   end if;
   new.updated_at := now();
   return new;
@@ -194,6 +188,35 @@ drop trigger if exists schools_guard on public.schools;
 create trigger schools_guard
   before update on public.schools
   for each row execute function public.guard_school_change();
+
+-- A record of platform-owner actions (approving, suspending, deleting schools).
+create table if not exists public.platform_events (
+  id bigint generated always as identity primary key,
+  at timestamptz not null default now(),
+  actor uuid,
+  actor_email text not null default '',
+  action text not null,
+  school_id uuid,
+  school_name text not null default ''
+);
+
+create or replace function public.log_platform_event(p_action text, p_school_id uuid, p_school_name text)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  insert into public.platform_events (actor, actor_email, action, school_id, school_name)
+  values (auth.uid(), coalesce((select email from auth.users where id = auth.uid()), ''), p_action, p_school_id, coalesce(p_school_name, ''));
+$$;
+
+-- Wrong join codes entered by each account, to stop anyone guessing codes in a loop.
+-- Only the database functions use this table.
+create table if not exists public.join_attempts (
+  user_id uuid not null references auth.users (id) on delete cascade,
+  at timestamptz not null default now()
+);
+create index if not exists join_attempts_user_at_idx on public.join_attempts (user_id, at);
 
 -------------------------------------------------------------------------------
 -- 2. School data. Every row belongs to one school.
@@ -299,7 +322,11 @@ create table if not exists public.payments (
   reference text not null default '',
   created_at timestamptz not null default now(),
   primary key (school_id, id),
-  foreign key (school_id, student_id) references public.students (school_id, id) on delete cascade
+  -- Payment history is a financial record: a student who has payments cannot be deleted.
+  constraint payments_student_fk foreign key (school_id, student_id)
+    references public.students (school_id, id),
+  constraint payments_school_fk foreign key (school_id)
+    references public.schools (id) on delete cascade
 );
 
 create table if not exists public.timetable (
@@ -325,11 +352,73 @@ create table if not exists public.index_counters (
   primary key (school_id, key)
 );
 
+-- Databases created before these safety checks existed: bring them up to date.
+do $$
+declare
+  v_name text;
+begin
+  -- Payments must block deleting their student (older databases deleted them with the student).
+  for v_name in
+    select conname from pg_constraint
+    where conrelid = 'public.payments'::regclass and contype = 'f'
+      and confrelid = 'public.students'::regclass and confdeltype = 'c'
+  loop
+    execute format('alter table public.payments drop constraint %I', v_name);
+  end loop;
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.payments'::regclass and contype = 'f' and confrelid = 'public.students'::regclass
+  ) then
+    alter table public.payments add constraint payments_student_fk
+      foreign key (school_id, student_id) references public.students (school_id, id);
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.payments'::regclass and contype = 'f' and confrelid = 'public.schools'::regclass
+  ) then
+    alter table public.payments add constraint payments_school_fk
+      foreign key (school_id) references public.schools (id) on delete cascade;
+  end if;
+end;
+$$;
+
+-- Dates are stored as YYYY-MM-DD text. These checks make the database refuse anything else,
+-- so dates always sort correctly.
+create or replace function public.is_iso_date(p text)
+returns boolean
+language sql
+immutable
+as $$
+  select p ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+$$;
+
+do $$
+declare
+  v_check record;
+begin
+  for v_check in
+    select * from (values
+      ('activities', 'activities_date_format', 'public.is_iso_date(date)'),
+      ('attendance', 'attendance_date_format', 'public.is_iso_date(date)'),
+      ('payments', 'payments_date_format', 'public.is_iso_date(date)'),
+      ('students', 'students_enrolled_format', 'enrolled = '''' or public.is_iso_date(enrolled)'),
+      ('students', 'students_dob_format', 'dob = '''' or public.is_iso_date(dob)')
+    ) as t(tbl, name, expr)
+  loop
+    if not exists (select 1 from pg_constraint where conname = v_check.name) then
+      execute format('alter table public.%I add constraint %I check (%s)', v_check.tbl, v_check.name, v_check.expr);
+    end if;
+  end loop;
+end;
+$$;
+
 create index if not exists attendance_school_date_idx on public.attendance (school_id, date);
 create index if not exists payments_school_student_idx on public.payments (school_id, student_id);
 
 -------------------------------------------------------------------------------
 -- 3. Row level security
+--   The permission functions are wrapped as (select ...) so Postgres works them out once per
+--   query instead of once for every row it checks.
 --   Everything is limited to the person's own school, and only while it is active.
 --   admin   : everything in their school
 --   teacher : read everything; add/edit students, assessments, scores, attendance
@@ -352,27 +441,27 @@ alter table public.index_counters enable row level security;
 
 drop policy if exists "see own platform role" on public.platform_admins;
 create policy "see own platform role" on public.platform_admins
-  for select using (user_id = auth.uid());
+  for select using (user_id = (select auth.uid()));
 
 drop policy if exists "members see their school" on public.schools;
 create policy "members see their school" on public.schools
-  for select using (id = public.my_school_id() or public.is_platform_admin());
+  for select using (id = (select public.my_school_id()) or (select public.is_platform_admin()));
 drop policy if exists "school admins edit their school" on public.schools;
 create policy "school admins edit their school" on public.schools
-  for update using ((id = public.my_school_id() and public.is_admin()) or public.is_platform_admin())
-  with check ((id = public.my_school_id() and public.is_admin()) or public.is_platform_admin());
+  for update using ((id = (select public.my_school_id()) and (select public.is_admin())) or (select public.is_platform_admin()))
+  with check ((id = (select public.my_school_id()) and (select public.is_admin())) or (select public.is_platform_admin()));
 
 drop policy if exists "see self, school admins see staff" on public.profiles;
 create policy "see self, school admins see staff" on public.profiles
   for select using (
-    id = auth.uid()
-    or (school_id = public.my_school_id() and public.is_admin())
-    or public.is_platform_admin()
+    id = (select auth.uid())
+    or (school_id = (select public.my_school_id()) and (select public.is_admin()))
+    or (select public.is_platform_admin())
   );
 drop policy if exists "school admins manage staff" on public.profiles;
 create policy "school admins manage staff" on public.profiles
-  for update using (id <> auth.uid() and school_id = public.my_school_id() and public.is_admin())
-  with check (school_id = public.my_school_id());
+  for update using (id <> (select auth.uid()) and school_id = (select public.my_school_id()) and (select public.is_admin()))
+  with check (school_id = (select public.my_school_id()));
 
 do $$
 declare t text;
@@ -381,29 +470,29 @@ begin
   foreach t in array array['programmes', 'periods', 'activity_types', 'fees', 'payments', 'timetable']
   loop
     execute format('drop policy if exists "staff read" on public.%I', t);
-    execute format('create policy "staff read" on public.%I for select using (school_id = public.my_school_id() and public.is_staff())', t);
+    execute format('create policy "staff read" on public.%I for select using (school_id = (select public.my_school_id()) and (select public.is_staff()))', t);
     execute format('drop policy if exists "admins write" on public.%I', t);
-    execute format('create policy "admins write" on public.%I for all using (school_id = public.my_school_id() and public.is_admin()) with check (school_id = public.my_school_id() and public.is_admin())', t);
+    execute format('create policy "admins write" on public.%I for all using (school_id = (select public.my_school_id()) and (select public.is_admin())) with check (school_id = (select public.my_school_id()) and (select public.is_admin()))', t);
   end loop;
 
   -- Staff read, add and edit; only admins delete.
   foreach t in array array['students', 'activities']
   loop
     execute format('drop policy if exists "staff read" on public.%I', t);
-    execute format('create policy "staff read" on public.%I for select using (school_id = public.my_school_id() and public.is_staff())', t);
+    execute format('create policy "staff read" on public.%I for select using (school_id = (select public.my_school_id()) and (select public.is_staff()))', t);
     execute format('drop policy if exists "staff insert" on public.%I', t);
-    execute format('create policy "staff insert" on public.%I for insert with check (school_id = public.my_school_id() and public.is_staff())', t);
+    execute format('create policy "staff insert" on public.%I for insert with check (school_id = (select public.my_school_id()) and (select public.is_staff()))', t);
     execute format('drop policy if exists "staff update" on public.%I', t);
-    execute format('create policy "staff update" on public.%I for update using (school_id = public.my_school_id() and public.is_staff()) with check (school_id = public.my_school_id() and public.is_staff())', t);
+    execute format('create policy "staff update" on public.%I for update using (school_id = (select public.my_school_id()) and (select public.is_staff())) with check (school_id = (select public.my_school_id()) and (select public.is_staff()))', t);
     execute format('drop policy if exists "admins delete" on public.%I', t);
-    execute format('create policy "admins delete" on public.%I for delete using (school_id = public.my_school_id() and public.is_admin())', t);
+    execute format('create policy "admins delete" on public.%I for delete using (school_id = (select public.my_school_id()) and (select public.is_admin()))', t);
   end loop;
 
   -- Any staff member reads and writes.
   foreach t in array array['attendance', 'index_counters']
   loop
     execute format('drop policy if exists "staff all" on public.%I', t);
-    execute format('create policy "staff all" on public.%I for all using (school_id = public.my_school_id() and public.is_staff()) with check (school_id = public.my_school_id() and public.is_staff())', t);
+    execute format('create policy "staff all" on public.%I for all using (school_id = (select public.my_school_id()) and (select public.is_staff())) with check (school_id = (select public.my_school_id()) and (select public.is_staff()))', t);
   end loop;
 end;
 $$;
@@ -412,7 +501,8 @@ $$;
 -- 4. Functions the app calls
 -------------------------------------------------------------------------------
 
--- A short, readable join code such as ACA-7K2P (no 0/O/1/I to avoid confusion).
+-- A readable join code such as ACA-7K2PQ9: 6 random characters, about 1 billion possibilities
+-- (no 0/O/1/I to avoid confusion). Older 4-character codes keep working.
 create or replace function public.new_join_code(p_name text)
 returns text
 language plpgsql
@@ -421,17 +511,27 @@ set search_path = public
 as $$
 declare
   v_prefix text := upper(left(regexp_replace(coalesce(p_name, ''), '[^A-Za-z]', '', 'g'), 3));
-  v_chars text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  v_chars text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';  -- 32 characters, no 0/O/1/I
+  v_bytes bytea;
   v_code text;
 begin
   if length(v_prefix) < 3 then v_prefix := rpad(v_prefix, 3, 'X'); end if;
-  loop
+  for attempt in 1..25 loop
+    -- gen_random_uuid() uses a cryptographically secure random source; 256 is a
+    -- multiple of 32, so taking each byte modulo 32 picks characters evenly.
+    v_bytes := uuid_send(gen_random_uuid());
     v_code := v_prefix || '-' ||
-      (select string_agg(substr(v_chars, 1 + floor(random() * length(v_chars))::int, 1), '')
-       from generate_series(1, 4));
-    exit when not exists (select 1 from public.schools where join_code = v_code);
+      substr(v_chars, 1 + get_byte(v_bytes, 0) % 32, 1) ||
+      substr(v_chars, 1 + get_byte(v_bytes, 1) % 32, 1) ||
+      substr(v_chars, 1 + get_byte(v_bytes, 2) % 32, 1) ||
+      substr(v_chars, 1 + get_byte(v_bytes, 3) % 32, 1) ||
+      substr(v_chars, 1 + get_byte(v_bytes, 4) % 32, 1) ||
+      substr(v_chars, 1 + get_byte(v_bytes, 5) % 32, 1);
+    if not exists (select 1 from public.schools where join_code = v_code) then
+      return v_code;
+    end if;
   end loop;
-  return v_code;
+  raise exception 'Could not create a unique join code. Please try again.';
 end;
 $$;
 
@@ -482,11 +582,18 @@ begin
   if (select school_id from public.profiles where id = auth.uid()) is not null then
     raise exception 'Your account already belongs to a school.';
   end if;
+  if (select count(*) from public.join_attempts
+      where user_id = auth.uid() and at > now() - interval '1 hour') >= 10 then
+    raise exception 'Too many incorrect join codes. Please wait an hour, and check the code with your school admin.';
+  end if;
 
   select * into v_school from public.schools
   where join_code = upper(trim(coalesce(p_code, ''))) and status = 'active';
   if v_school.id is null then
-    raise exception 'No active school has that join code. Check it with your school admin.';
+    -- Record the wrong guess and return nothing (no error), so the record is kept.
+    insert into public.join_attempts (user_id) values (auth.uid());
+    delete from public.join_attempts where at < now() - interval '1 day';
+    return null;
   end if;
 
   perform set_config('skoolsync.membership_change', 'on', true);
@@ -516,17 +623,67 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare v_name text;
 begin
   if not public.is_platform_admin() then
     raise exception 'Only SkoolSync platform owners can delete schools.';
   end if;
-  if not exists (select 1 from public.schools where id = p_id and status = 'suspended') then
+  select name into v_name from public.schools where id = p_id and status = 'suspended';
+  if v_name is null then
     raise exception 'Suspend the school before deleting it.';
   end if;
   perform set_config('skoolsync.deleting_school', 'on', true);
   update public.profiles set school_id = null, role = null where school_id = p_id;
+  delete from public.payments where school_id = p_id;
   delete from public.schools where id = p_id;
+  perform public.log_platform_event('deleted school', p_id, v_name);
 end;
+$$;
+
+-- Platform owners: every school with its staff numbers, without sending anyone's
+-- personal details to the browser.
+create or replace function public.platform_overview()
+returns table (
+  id uuid,
+  name text,
+  status text,
+  join_code text,
+  created_at timestamptz,
+  staff_count int,
+  pending_count int,
+  admin_names text
+)
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+begin
+  if not public.is_platform_admin() then
+    raise exception 'Only SkoolSync platform owners can see all schools.';
+  end if;
+  return query
+  select s.id, s.name, s.status, s.join_code, s.created_at,
+         (count(p.id) filter (where p.role in ('admin', 'teacher')))::int,
+         (count(p.id) filter (where p.role = 'pending'))::int,
+         coalesce(string_agg(coalesce(nullif(p.full_name, ''), p.email), ', ' order by p.created_at) filter (where p.role = 'admin'), '')
+  from public.schools s
+  left join public.profiles p on p.school_id = s.id
+  group by s.id
+  order by s.created_at desc;
+end;
+$$;
+
+-- School admins: their school's join code (other staff can't read it).
+create or replace function public.school_join_code()
+returns text
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select join_code from public.schools
+  where id = public.my_school_id() and public.is_admin()
 $$;
 
 -- School admins: remove someone from the school (they keep their account, with no school).
@@ -590,8 +747,87 @@ as $$
 declare v_school uuid := public.my_school_id();
 begin
   if not public.is_admin() then raise exception 'Only admins can remove students'; end if;
+  if exists (select 1 from public.payments where school_id = v_school and student_id = p_id) then
+    raise exception 'This student has fee payment records, which must be kept. Change their status to Graduated or Suspended instead of deleting them.';
+  end if;
   update public.activities set scores = scores - p_id where school_id = v_school and scores ? p_id;
   delete from public.students where school_id = v_school and id = p_id;
+end;
+$$;
+
+-- Save marks for one assessment. Only the marks that changed are sent and merged in,
+-- so two teachers entering marks for the same assessment never overwrite each other.
+-- Returns the assessment's full, up-to-date marks.
+create or replace function public.save_scores(p_activity_id text, p_changes jsonb, p_removed text[])
+returns jsonb
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_school uuid := public.my_school_id();
+  v_total numeric;
+  v_scores jsonb;
+begin
+  if not public.is_staff() then raise exception 'Not allowed'; end if;
+  select total into v_total from public.activities where school_id = v_school and id = p_activity_id;
+  if v_total is null then
+    raise exception 'That assessment no longer exists. It may have been deleted by someone else.';
+  end if;
+  if jsonb_typeof(coalesce(p_changes, '{}'::jsonb)) <> 'object' or exists (
+    select 1 from jsonb_each(coalesce(p_changes, '{}'::jsonb)) as e(key, value)
+    where jsonb_typeof(e.value) <> 'number' or (e.value)::numeric < 0 or (e.value)::numeric > v_total
+  ) then
+    raise exception 'Each mark must be a number from 0 to %.', v_total;
+  end if;
+  update public.activities
+  set scores = (scores - coalesce(p_removed, '{}'::text[])) || coalesce(p_changes, '{}'::jsonb)
+  where school_id = v_school and id = p_activity_id
+  returning scores into v_scores;
+  return v_scores;
+end;
+$$;
+
+-- Save the school's grading rules and apply the CA/exam split to every standard term,
+-- in one step: either everything is saved or nothing is. School admins only.
+create or replace function public.save_school_settings(p_settings jsonb)
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_school uuid := public.my_school_id();
+  v_ca numeric := (p_settings ->> 'caSplit')::numeric;
+  v_exam numeric := (p_settings ->> 'examSplit')::numeric;
+begin
+  if not public.is_admin() then raise exception 'Only school admins can change grading rules.'; end if;
+  if v_ca is null or v_exam is null or v_ca < 0 or v_exam < 0 or v_ca + v_exam <> 100 then
+    raise exception 'The CA and exam weights must add up to 100.';
+  end if;
+  update public.schools set settings = p_settings where id = v_school;
+  update public.periods set ca_split = v_ca, exam_split = v_exam
+  where school_id = v_school and assessment_mode = 'STANDARD';
+end;
+$$;
+
+-- Erase all students and everything that belongs to them (scores, attendance, payments),
+-- keeping the school's setup: profile, programmes, terms, fees and timetable. Admins only.
+-- Works directly in the database, so nothing else is overwritten.
+create or replace function public.clear_student_records()
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare v_school uuid := public.my_school_id();
+begin
+  if not public.is_admin() then raise exception 'Only school admins can clear student records.'; end if;
+  delete from public.attendance where school_id = v_school;
+  delete from public.payments where school_id = v_school;
+  delete from public.activities where school_id = v_school;
+  delete from public.students where school_id = v_school;
+  delete from public.index_counters where school_id = v_school;
 end;
 $$;
 
@@ -699,30 +935,68 @@ $$;
 
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on
-  public.schools, public.profiles, public.programmes, public.periods, public.activity_types,
-  public.students, public.activities, public.attendance, public.fees, public.payments,
-  public.timetable, public.index_counters
+  public.programmes, public.periods, public.activity_types, public.students, public.activities,
+  public.attendance, public.fees, public.payments, public.timetable, public.index_counters
 to authenticated;
-grant select on public.platform_admins to authenticated;
+grant select on public.platform_admins, public.platform_events to authenticated;
 revoke all on
-  public.platform_admins, public.schools, public.profiles, public.programmes, public.periods,
-  public.activity_types, public.students, public.activities, public.attendance, public.fees,
-  public.payments, public.timetable, public.index_counters
+  public.platform_admins, public.platform_events, public.schools, public.profiles, public.programmes,
+  public.periods, public.activity_types, public.students, public.activities, public.attendance,
+  public.fees, public.payments, public.timetable, public.index_counters
 from anon;
 
--- Schools are created only through create_school(), never inserted directly.
-revoke insert, delete on public.schools from authenticated;
--- Profiles are created by the sign-up trigger, never inserted directly.
-revoke insert on public.profiles from authenticated;
+-- Schools: created only through create_school(), never inserted or deleted directly.
+-- Every column except the join code is readable; school admins get the code from
+-- school_join_code(). Only the name, profile, settings and status can be changed
+-- (row level security and the guard trigger decide by whom).
+revoke all on public.schools from authenticated;
+grant select (id, name, status, profile, settings, created_by, created_at, updated_at)
+  on public.schools to authenticated;
+grant update (name, profile, settings, status) on public.schools to authenticated;
 
+-- Profiles: created by the sign-up trigger. School admins may change only a person's role;
+-- joining, leaving and removal go through the functions below.
+revoke all on public.profiles from authenticated;
+grant select on public.profiles to authenticated;
+grant update (role) on public.profiles to authenticated;
+
+-- Join attempts: used only inside join_school(); nobody reads or writes it directly.
+alter table public.join_attempts enable row level security;
+revoke all on public.join_attempts from anon, authenticated;
+
+-- Platform audit log: readable by platform owners only.
+alter table public.platform_events enable row level security;
+drop policy if exists "platform owners read events" on public.platform_events;
+create policy "platform owners read events" on public.platform_events
+  for select using (public.is_platform_admin());
+
+-- Functions the app calls. The checks inside each one decide who may use it.
 grant execute on function public.is_platform_admin() to authenticated;
 grant execute on function public.create_school(text) to authenticated;
 grant execute on function public.join_school(text) to authenticated;
 grant execute on function public.cancel_join_request() to authenticated;
 grant execute on function public.regenerate_join_code() to authenticated;
+grant execute on function public.school_join_code() to authenticated;
 grant execute on function public.remove_staff(uuid) to authenticated;
 grant execute on function public.delete_school(uuid) to authenticated;
+grant execute on function public.platform_overview() to authenticated;
 grant execute on function public.next_student_index(text) to authenticated;
 grant execute on function public.delete_student(text) to authenticated;
+grant execute on function public.save_scores(text, jsonb, text[]) to authenticated;
+grant execute on function public.save_school_settings(jsonb) to authenticated;
+grant execute on function public.clear_student_records() to authenticated;
 grant execute on function public.replace_workspace(jsonb) to authenticated;
+
+-- Internal helpers: never callable from the app or by visitors.
 revoke execute on function public.new_join_code(text) from public, anon, authenticated;
+revoke execute on function public.log_platform_event(text, uuid, text) from public, anon, authenticated;
+revoke execute on function public.handle_new_user() from public, anon, authenticated;
+
+-- Visitors who are not signed in cannot call any SkoolSync function.
+revoke execute on function
+  public.create_school(text), public.join_school(text), public.cancel_join_request(),
+  public.regenerate_join_code(), public.school_join_code(), public.remove_staff(uuid),
+  public.delete_school(uuid), public.platform_overview(), public.next_student_index(text),
+  public.delete_student(text), public.save_scores(text, jsonb, text[]), public.save_school_settings(jsonb),
+  public.clear_student_records(), public.replace_workspace(jsonb)
+from public, anon;

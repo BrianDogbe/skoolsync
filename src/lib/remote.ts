@@ -24,16 +24,18 @@ function fail(context: string, error: { message: string } | null): never {
   throw new Error(`${context}: ${error?.message ?? 'unknown error'}`);
 }
 
-/** Supabase returns at most 1000 rows per request, so page through larger tables. */
-async function fetchAll(
-  client: SupabaseClient,
-  table: string,
-  order?: { column: string; ascending: boolean }
-): Promise<Row[]> {
+type SortKey = { column: string; ascending: boolean };
+
+/**
+ * Supabase returns at most 1000 rows per request, so page through larger tables.
+ * Every table is read in a fixed order that ends with its unique key; without that,
+ * pages could overlap or leave gaps and rows would be skipped or repeated.
+ */
+async function fetchAll(client: SupabaseClient, table: string, order: SortKey[]): Promise<Row[]> {
   const rows: Row[] = [];
   for (let from = 0; ; from += PAGE_SIZE) {
     let query = client.from(table).select('*');
-    if (order) query = query.order(order.column, { ascending: order.ascending });
+    for (const key of order) query = query.order(key.column, { ascending: key.ascending });
     const { data, error } = await query.range(from, from + PAGE_SIZE - 1);
     if (error) fail(`Loading ${table}`, error);
     rows.push(...((data ?? []) as Row[]));
@@ -41,6 +43,9 @@ async function fetchAll(
   }
   return rows;
 }
+
+const asc = (column: string): SortKey => ({ column, ascending: true });
+const desc = (column: string): SortKey => ({ column, ascending: false });
 
 const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
 const num = (v: unknown) => Number(v ?? 0);
@@ -180,16 +185,16 @@ export async function loadRemoteDatabase(
 
   const [programmes, periods, types, students, activities, attendance, fees, payments, timetable, counters] =
     await Promise.all([
-      fetchAll(client, 'programmes', { column: 'created_at', ascending: true }),
-      fetchAll(client, 'periods', { column: 'created_at', ascending: true }),
-      fetchAll(client, 'activity_types', { column: 'created_at', ascending: true }),
-      fetchAll(client, 'students', { column: 'created_at', ascending: false }),
-      fetchAll(client, 'activities', { column: 'created_at', ascending: false }),
-      fetchAll(client, 'attendance'),
-      fetchAll(client, 'fees', { column: 'created_at', ascending: true }),
-      fetchAll(client, 'payments', { column: 'created_at', ascending: false }),
-      fetchAll(client, 'timetable', { column: 'created_at', ascending: true }),
-      fetchAll(client, 'index_counters'),
+      fetchAll(client, 'programmes', [asc('created_at'), asc('name')]),
+      fetchAll(client, 'periods', [asc('created_at'), asc('id')]),
+      fetchAll(client, 'activity_types', [asc('created_at'), asc('name')]),
+      fetchAll(client, 'students', [desc('created_at'), asc('id')]),
+      fetchAll(client, 'activities', [desc('created_at'), asc('id')]),
+      fetchAll(client, 'attendance', [asc('student_id'), asc('date')]),
+      fetchAll(client, 'fees', [asc('created_at'), asc('id')]),
+      fetchAll(client, 'payments', [desc('created_at'), asc('id')]),
+      fetchAll(client, 'timetable', [asc('created_at'), asc('id')]),
+      fetchAll(client, 'index_counters', [asc('key')]),
     ]);
 
   return {
@@ -278,8 +283,28 @@ export function createRemoteApi(client: SupabaseClient, schoolId: string) {
     async deleteActivity(id: string) {
       check('Deleting activity')(await client.from('activities').delete().eq('school_id', schoolId).eq('id', id));
     },
-    async saveScores(activityId: string, scores: Record<string, number>) {
-      check('Saving scores')(await client.from('activities').update({ scores }).eq('school_id', schoolId).eq('id', activityId));
+    /**
+     * Send only the marks that changed; the database merges them in, so marks entered
+     * by someone else at the same time are kept. Returns the assessment's full marks.
+     */
+    async saveScores(
+      activityId: string,
+      changes: Record<string, number>,
+      removed: string[]
+    ): Promise<Record<string, number>> {
+      const { data, error } = await client.rpc('save_scores', {
+        p_activity_id: activityId,
+        p_changes: changes,
+        p_removed: removed,
+      });
+      if (error) fail('Saving scores', error);
+      const scores: Record<string, number> = {};
+      for (const [k, v] of Object.entries((data as Record<string, unknown> | null) ?? {})) scores[k] = Number(v);
+      return scores;
+    },
+    /** Remove students, scores, attendance and payments; keep the school's setup. */
+    async clearStudentRecords() {
+      check('Clearing student records')(await client.rpc('clear_student_records'));
     },
     async saveAttendance(records: AttendanceRecord[]) {
       if (records.length === 0) return;
@@ -318,13 +343,9 @@ export function createRemoteApi(client: SupabaseClient, schoolId: string) {
         await client.from('schools').update({ profile, name: profile.name }).eq('id', schoolId)
       );
     },
-    async saveSettings(settings: AcademicSettings, periods: AcademicPeriod[]) {
-      check('Saving grading rules')(
-        await client.from('schools').update({ settings }).eq('id', schoolId)
-      );
-      if (periods.length > 0) {
-        check('Saving term weights')(await client.from('periods').upsert(periods.map((p) => withSchool(fromPeriod(p))), { onConflict: 'school_id,id' }));
-      }
+    /** Grading rules and every standard term's CA/exam split, saved together in one step. */
+    async saveSettings(settings: AcademicSettings) {
+      check('Saving grading rules')(await client.rpc('save_school_settings', { p_settings: settings }));
     },
     async insertProgramme(programme: Programme) {
       check('Saving programme')(await client.from('programmes').insert(withSchool({ ...programme })));

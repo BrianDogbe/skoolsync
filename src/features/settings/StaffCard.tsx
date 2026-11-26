@@ -15,13 +15,13 @@ const REMOVE = 'remove';
 
 /** School admins: share the join code, approve new staff, set roles, remove people. */
 export function StaffCard() {
-  const { profile: me, reloadProfile } = useAuth();
+  const { profile: me } = useAuth();
   const { notify } = useSchool();
   const [staff, setStaff] = useState<StaffProfile[] | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<StaffProfile | null>(null);
   const [confirmNewCode, setConfirmNewCode] = useState(false);
-  const joinCode = me?.school?.joinCode ?? '';
+  const [joinCode, setJoinCode] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!supabase || !me?.schoolId) return;
@@ -44,15 +44,36 @@ export function StaffCard() {
     void load();
   }, [load]);
 
+  // Only school admins can read the join code; it comes from an admin-only database function.
+  useEffect(() => {
+    if (!supabase) return;
+    let active = true;
+    supabase.rpc('school_join_code').then(({ data, error }) => {
+      if (!active) return;
+      if (error) notify(`Loading join code: ${cleanDbMessage(error.message)}`, 'error');
+      else setJoinCode(typeof data === 'string' ? data : null);
+    });
+    return () => {
+      active = false;
+    };
+  }, [notify]);
+
   const name = (p: StaffProfile) => p.fullName || p.email;
 
   const changeRole = async (person: StaffProfile, role: StaffRole) => {
     if (!supabase) return;
     setSavingId(person.id);
-    const { error } = await supabase.from('profiles').update({ role }).eq('id', person.id);
+    const { data, error } = await supabase.from('profiles').update({ role }).eq('id', person.id).select('id');
     setSavingId(null);
-    if (error) notify(cleanDbMessage(error.message), 'error');
-    else notify(`${name(person)} is now ${ROLE_LABELS[role].toLowerCase()}.`);
+    if (error) {
+      notify(cleanDbMessage(error.message), 'error');
+    } else if (!data || data.length === 0) {
+      // The database allowed the request but changed nothing (e.g. the person left the school
+      // or your admin access changed), so don't claim success.
+      notify(`${name(person)}'s role was not changed. The staff list has been reloaded.`, 'error');
+    } else {
+      notify(`${name(person)} is now ${ROLE_LABELS[role].toLowerCase()}.`);
+    }
     await load();
   };
 
@@ -68,16 +89,17 @@ export function StaffCard() {
 
   const newCode = async () => {
     if (!supabase) return;
-    const { error } = await supabase.rpc('regenerate_join_code');
+    const { data, error } = await supabase.rpc('regenerate_join_code');
     if (error) {
       notify(cleanDbMessage(error.message), 'error');
       return;
     }
-    await reloadProfile();
+    setJoinCode(typeof data === 'string' ? data : null);
     notify('New join code created. The old code no longer works.');
   };
 
   const copyCode = async () => {
+    if (!joinCode) return;
     try {
       await navigator.clipboard.writeText(joinCode);
       notify('Join code copied.');
@@ -101,13 +123,16 @@ export function StaffCard() {
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-200 bg-zinc-50 px-4 py-3 dark:border-zinc-800 dark:bg-zinc-950">
         <div>
           <p className="text-xs font-medium text-zinc-600 dark:text-zinc-400">School join code</p>
-          <p className="font-mono text-lg font-semibold tracking-widest text-zinc-950 dark:text-zinc-50">{joinCode}</p>
+          <p className="font-mono text-lg font-semibold tracking-widest text-zinc-950 dark:text-zinc-50">
+            {joinCode ?? '…'}
+          </p>
         </div>
         <div className="flex gap-2">
           <button
             type="button"
             onClick={() => void copyCode()}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+            disabled={!joinCode}
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
           >
             <Copy className="h-3.5 w-3.5" aria-hidden="true" />
             Copy
