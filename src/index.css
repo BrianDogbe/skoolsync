@@ -59,3 +59,20 @@
     }
   }
 }
+
+/* Outside the layers on purpose, so it wins over bg-white and similar utility classes. */
+/* Locked fields (for example, settings a teacher can view but not change). */
+input:disabled,
+select:disabled,
+textarea:disabled {
+  cursor: not-allowed;
+  background-color: var(--color-zinc-100);
+  color: var(--color-zinc-500);
+}
+
+.dark input:disabled,
+.dark select:disabled,
+.dark textarea:disabled {
+  background-color: var(--color-zinc-900);
+  color: var(--color-zinc-400);
+}

@@ -68,6 +68,8 @@ export function ProgrammesCard() {
         </p>
       ) : null}
 
+      {isAdmin ? (
+      <>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="sm:col-span-2">
           <label htmlFor="new-prog-name" className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
@@ -116,6 +118,8 @@ export function ProgrammesCard() {
       >
         Add programme
       </button>
+      </>
+      ) : null}
       </fieldset>
     </form>
   );
