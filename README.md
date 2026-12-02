@@ -4,6 +4,15 @@ A school management workspace for Ghanaian senior high schools. It keeps student
 
 Built with React 19, TypeScript, Vite and Tailwind CSS.
 
+## Screenshots
+
+<img width="1919" height="894" alt="skoolsync-1-overview" src="https://github.com/user-attachments/assets/274fc5ba-175f-47c6-bcd2-b3ee1c61db4c" />
+<img width="1919" height="896" alt="skoolsync-2-students" src="https://github.com/user-attachments/assets/27e38f04-3710-4583-8432-ec61eead1585" />
+<img width="1919" height="898" alt="skoolsync-3-attendance-dark" src="https://github.com/user-attachments/assets/83f9eb66-4c11-4174-b01f-a21ae13b9f03" />
+<img width="1919" height="896" alt="skoolsync-4-finance-dark" src="https://github.com/user-attachments/assets/8566b725-7f78-4803-93ae-97569d89d039" />
+<img width="1919" height="896" alt="skoolsync-5-settings" src="https://github.com/user-attachments/assets/692d9887-74fd-4693-8a6a-790e10c3bec9" />
+
+
 ## Features
 
 | Section | What it does |
